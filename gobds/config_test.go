@@ -2,6 +2,7 @@ package gobds
 
 import (
 	"log/slog"
+	"net"
 	"os"
 	"path/filepath"
 	"testing"
@@ -193,6 +194,16 @@ URL = ''
 Path = 'packs/3d.mcpack'
 MinMemoryTier = 2
 Language = 'de_DE'
+
+[[Network.Servers]]
+Name = 'world-a'
+LocalAddress = '127.0.0.1:19132'
+RemoteAddress = '127.0.0.1:19133'
+UseServerPacks = true
+[[Network.Servers.Packs]]
+Path = 'packs/world-a.mcpack'
+MinMemoryTier = 0
+Language = ''
 `
 	if err := os.WriteFile(path, []byte(raw), 0o600); err != nil {
 		t.Fatal(err)
@@ -217,6 +228,114 @@ Language = 'de_DE'
 	}
 	if second.URL != "" || second.Path != "packs/3d.mcpack" || second.MinMemoryTier != 2 || second.Language != "de_DE" {
 		t.Fatalf("second pack = %+v", second)
+	}
+	if len(c.Network.Servers) != 1 || !c.Network.Servers[0].UseServerPacks || len(c.Network.Servers[0].Packs) != 1 {
+		t.Fatalf("server-specific packs were not parsed: %+v", c.Network.Servers)
+	}
+	if c.Network.Servers[0].Packs[0].Path != "packs/world-a.mcpack" {
+		t.Fatalf("server pack = %+v", c.Network.Servers[0].Packs[0])
+	}
+}
+
+func TestServerPackStackFailsClosed(t *testing.T) {
+	commandPath := filepath.Join(t.TempDir(), "commands.json")
+	if err := os.WriteFile(commandPath, []byte("{}"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	base := func() UserConfig {
+		c := UserConfig{}
+		c.Network.Servers = []ServerConfig{{
+			Name:           "world-a",
+			LocalAddress:   "127.0.0.1:19132",
+			RemoteAddress:  "127.0.0.1:19133",
+			UseServerPacks: true,
+		}}
+		c.Resources.CommandPath = commandPath
+		return c
+	}
+	if _, err := base().Config(slog.Default()); err == nil {
+		t.Fatal("expected missing server pack list to fail")
+	}
+
+	c := base()
+	c.Network.Servers[0].Packs = []PackConfig{{Path: filepath.Join(t.TempDir(), "missing.mcpack")}}
+	if _, err := c.Config(slog.Default()); err == nil {
+		t.Fatal("expected incomplete server pack stack to fail")
+	}
+
+	c = base()
+	c.Network.Servers[0].Packs = []PackConfig{{URL: "https://example.invalid/world.mcpack"}}
+	if _, err := c.Config(slog.Default()); err == nil {
+		t.Fatal("expected non-local server pack to fail")
+	}
+}
+
+func TestServerPacksUsePairedRakNetAndNetherNetListeners(t *testing.T) {
+	tmp := t.TempDir()
+	workingDir, err := os.Getwd()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = os.Chdir(tmp); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := os.Chdir(workingDir); err != nil {
+			t.Errorf("restore working directory: %v", err)
+		}
+	})
+	packPath := filepath.Join(tmp, "world.mcpack")
+	if err := os.WriteFile(packPath, minimalPackZip(t), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	udp, err := net.ListenPacket("udp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	udpPort := udp.LocalAddr().(*net.UDPAddr).Port
+	_ = udp.Close()
+
+	c := UserConfig{}
+	c.Network.Servers = []ServerConfig{{
+		Name:           "world-a",
+		LocalAddress:   "127.0.0.1:0",
+		RemoteAddress:  "127.0.0.1:19133",
+		UseServerPacks: true,
+		Packs:          []PackConfig{{Path: packPath}},
+		NetherNet:      NetherNetConfig{Enabled: true, UDPPort: udpPort},
+	}}
+	c.Resources.CommandPath = filepath.Join(tmp, "commands.json")
+	if err := os.WriteFile(c.Resources.CommandPath, []byte("{}"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	runtime, err := c.Config(slog.Default())
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv := runtime.Servers[0]
+	if len(srv.ListenerFuncs) != 2 {
+		t.Fatalf("listener funcs = %d, want RakNet and NetherNet", len(srv.ListenerFuncs))
+	}
+	if srv.Translations == nil {
+		t.Fatal("isolated translation map must be non-nil, even for asset-only packs")
+	}
+	// Both actual listener factories must bind successfully from the same
+	// server config and close cleanly; this exercises paired transport setup.
+	listeners := make([]Listener, 0, len(srv.ListenerFuncs))
+	for _, makeListener := range srv.ListenerFuncs {
+		l, err := makeListener()
+		if err != nil {
+			for _, opened := range listeners {
+				_ = opened.Close()
+			}
+			t.Fatal(err)
+		}
+		listeners = append(listeners, l)
+	}
+	for _, l := range listeners {
+		if err := l.Close(); err != nil {
+			t.Errorf("close listener: %v", err)
+		}
 	}
 }
 

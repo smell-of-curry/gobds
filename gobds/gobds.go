@@ -323,6 +323,7 @@ func (gb *GoBDS) startGame(conn, serverConn session.Conn, srv *Server, ctx conte
 		// session's entity, swapping Pokémon/item names on SetActorData (issue #53).
 		EntityFactory: entity.NewFactory(),
 		ClaimFactory:  srv.ClaimFactory,
+		Translations:  srv.Translations,
 
 		Border:             gb.conf.Border,
 		ClaimPrefilter:     gb.conf.ClaimPrefilter,

@@ -22,6 +22,7 @@ import (
 	"github.com/smell-of-curry/gobds/gobds/infra"
 	"github.com/smell-of-curry/gobds/gobds/util"
 	"github.com/smell-of-curry/gobds/gobds/util/area"
+	"github.com/smell-of-curry/gobds/gobds/util/translator"
 )
 
 // Session ...
@@ -32,6 +33,7 @@ type Session struct {
 
 	entityFactory *entity.Factory
 	claimFactory  *claim.Factory
+	translations  translator.MappedTranslations
 
 	afkTimer *infra.AFKTimer
 	border   *area.Area2D
@@ -58,6 +60,15 @@ type Session struct {
 
 	data *Data
 	log  *slog.Logger
+}
+
+// TranslationFor returns this server's isolated translation when configured,
+// otherwise it preserves the proxy-global legacy translation behavior.
+func (s *Session) TranslationFor(lang string) (map[string]string, bool) {
+	if s.translations != nil {
+		return translator.TranslationForMap(s.translations, lang)
+	}
+	return translator.TranslationFor(lang)
 }
 
 // afkState tracks per-session AFK bookkeeping used by the AFK evaluator.

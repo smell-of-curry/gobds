@@ -105,6 +105,15 @@ func (c UserConfig) Config(log *slog.Logger) (Config, error) {
 
 			Log: log.With(slog.String("srv", server.Name)),
 		}
+		var packs []packOffer
+		if server.UseServerPacks {
+			packs, srv.Translations, err = c.serverPacks(server, srv.Log)
+			if err != nil {
+				return Config{}, fmt.Errorf("server %q resource packs: %w", server.Name, err)
+			}
+		} else {
+			packs = c.packs(srv.Log)
+		}
 		motd := server.MOTD
 		if motd == "" {
 			motd = server.Name
@@ -116,7 +125,6 @@ func (c UserConfig) Config(log *slog.Logger) (Config, error) {
 		srv.StatusProviderFunc = func() (minecraft.ServerStatusProvider, error) {
 			return newProxyStatusProvider(srv, motd, maxPlayers), nil
 		}
-		packs := c.packs(srv.Log)
 		srv.ListenerFuncs = []ListenerFunc{
 			func() (Listener, error) {
 				return c.listenerFunc(srv, c.listenConfig(srv, packs))

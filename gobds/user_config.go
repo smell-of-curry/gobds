@@ -186,6 +186,47 @@ func (c UserConfig) packs(log *slog.Logger) []packOffer {
 	return offers
 }
 
+// serverPacks loads a complete local stack for one configured world. Unlike
+// the legacy shared resource configuration, failures are fatal: returning a
+// partial stack could silently offer sibling-world assets on this endpoint.
+func (c UserConfig) serverPacks(server ServerConfig, log *slog.Logger) ([]packOffer, map[string]map[string]string, error) {
+	if !server.UseServerPacks || len(server.Packs) == 0 {
+		return nil, nil, errors.New("server-specific pack stack is absent")
+	}
+	offers := make([]packOffer, 0, len(server.Packs))
+	loaded := make([]*resource.Pack, 0, len(server.Packs))
+	for i, pc := range server.Packs {
+		if pc.URL != "" || pc.Path == "" {
+			return nil, nil, fmt.Errorf("pack %d must specify a local Path and no URL", i)
+		}
+		if pc.MinMemoryTier < 0 || pc.MinMemoryTier > 4 {
+			return nil, nil, fmt.Errorf("pack %d has invalid MinMemoryTier %d", i, pc.MinMemoryTier)
+		}
+		pack, err := resource.ReadPath(pc.Path)
+		if err != nil {
+			return nil, nil, fmt.Errorf("load pack %d from %q: %w", i, pc.Path, err)
+		}
+		offers = append(offers, packOffer{
+			id:   fmt.Sprintf("server-pack-%d", i),
+			pack: pack,
+			filter: packFilter{
+				MinMemoryTier: pc.MinMemoryTier,
+				Language:      pc.Language,
+			},
+		})
+		loaded = append(loaded, pack)
+	}
+	translations, err := translator.LoadPacks(loaded)
+	if err != nil {
+		return nil, nil, fmt.Errorf("load pack translations: %w", err)
+	}
+	if translations == nil {
+		translations = make(translator.MappedTranslations)
+	}
+	log.Info("loaded server-specific resource packs", "count", len(offers))
+	return offers, translations, nil
+}
+
 // readConfiguredPack loads one Resources.Packs entry. URL goes through
 // readURLPack so the pack is served over RakNet chunks, not as a CDN
 // DownloadURL.
