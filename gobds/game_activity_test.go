@@ -5,14 +5,18 @@ import (
 	"encoding/json"
 	"io"
 	"log/slog"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"sync"
 	"testing"
 	"time"
 
+	"github.com/df-mc/go-nethernet"
+	"github.com/df-mc/go-nethernet/endpoint"
 	"github.com/sandertv/gophertunnel/minecraft"
 	"github.com/sandertv/gophertunnel/minecraft/protocol/login"
+	"github.com/sandertv/gophertunnel/minecraft/protocol/packet"
 	"github.com/smell-of-curry/gobds/gobds/session"
 )
 
@@ -164,7 +168,14 @@ func TestGameActivityBatchesBeforePublishingCoverage(t *testing.T) {
 }
 
 func TestGameActivityTracksAnActualProxySession(t *testing.T) {
-	ctx, cancel := context.WithTimeout(t.Context(), 8*time.Second)
+	for _, transport := range []string{"raknet", "nethernet"} {
+		t.Run(transport, func(t *testing.T) { testGameActivityProxySession(t, transport) })
+	}
+}
+
+func testGameActivityProxySession(t *testing.T, transport string) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(t.Context(), 12*time.Second)
 	defer cancel()
 	log := slog.New(slog.NewTextHandler(io.Discard, nil))
 	offline := minecraft.ListenConfig{AuthenticationDisabled: true, ErrorLog: log}
@@ -183,30 +194,53 @@ func TestGameActivityTracksAnActualProxySession(t *testing.T) {
 		backendSpawned <- conn.(*minecraft.Conn).StartGameContext(ctx, minecraft.GameData{})
 	}()
 
-	direct, err := offline.Listen("raknet", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer direct.Close()
 	cfg := &gameActivityConfig{worlds: map[string]bool{"GOLD": true}}
 	a := cfg.world("GOLD", log)
-	dialUpstream := (UserConfig{}).dialerFunc(backend.Addr().String(), "raknet", log)
-	srv := &Server{Name: "GOLD", Log: log, DialerFunc: func(id login.IdentityData, client login.ClientData, ctx context.Context) (session.Conn, error) {
+	userCfg := UserConfig{}
+	dialUpstream := userCfg.dialerFunc(backend.Addr().String(), "raknet", log)
+	srv := &Server{Name: "GOLD", Log: log, LocalAddress: "127.0.0.1:0", DialerFunc: func(id login.IdentityData, client login.ClientData, ctx context.Context) (session.Conn, error) {
 		id.XUID = ""
 		return dialUpstream(id, client, ctx)
 	}}
+	dialer := minecraft.Dialer{
+		ErrorLog: log, IdentityData: login.IdentityData{DisplayName: "Telemetry"},
+	}
+	var direct Listener
+	var dialClient func() (*minecraft.Conn, error)
+	if transport == "nethernet" {
+		l, err := userCfg.netherNetListener(srv, offline, NetherNetConfig{PublicIP: "127.0.0.1"}, netherNetListenOpts{
+			udpIP: net.ParseIP("127.0.0.1"), allowAnonymous: true, keyPath: t.TempDir() + "/fixture.pem",
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		direct = l
+		address := "http://" + l.(netherNetListener).endpoint.tcp.Addr().String()
+		dialClient = func() (*minecraft.Conn, error) {
+			return dialer.DialContextNetwork(ctx, minecraft.NetherNet{
+				Signaling: endpoint.NewClient(), Dialer: nethernet.Dialer{
+					API: newNetherNetDialAPI(address), DisableTrickleICE: true, Log: log,
+				}, Log: log,
+			}, address)
+		}
+	} else {
+		l, err := offline.Listen("raknet", srv.LocalAddress)
+		if err != nil {
+			t.Fatal(err)
+		}
+		direct = listener{l}
+		dialClient = func() (*minecraft.Conn, error) { return dialer.DialContext(ctx, "raknet", l.Addr().String()) }
+	}
+	defer direct.Close()
 	gb := &GoBDS{conf: &Config{Log: log, EncryptionKey: "fixture"}}
 	var sessions sync.WaitGroup
 	listenerDone := make(chan struct{})
 	go func() {
-		gb.serveListener(srv, activityFixtureListener{listener{direct}}, &sessions, ctx, a)
+		gb.serveListener(srv, activityFixtureListener{direct}, &sessions, ctx, a)
 		close(listenerDone)
 	}()
 
-	dialer := minecraft.Dialer{
-		ErrorLog: log, IdentityData: login.IdentityData{DisplayName: "Telemetry"},
-	}
-	client, err := dialer.DialContext(ctx, "raknet", direct.Addr().String())
+	client, err := dialClient()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -223,34 +257,48 @@ func TestGameActivityTracksAnActualProxySession(t *testing.T) {
 		t.Fatal("backend spawn did not complete")
 	}
 
-	var started activityBatch
-	for len(started.Sessions) == 0 {
-		started = a.sample(time.Now(), false)
-		select {
-		case <-ctx.Done():
-			t.Fatal("proxy never recorded the spawned client")
-		case <-time.After(10 * time.Millisecond):
-		}
+	started := waitForSessionObservation(t, ctx, a, false)
+	if started.XUID != "12345" {
+		t.Error("proxy did not record the joined identity")
 	}
-	if started.Sessions[0].XUID != "12345" || started.Sessions[0].EndedAt != nil {
-		t.Error("proxy did not record the joined connection")
+	// Exercise the Bedrock leave message before tearing down the socket and
+	// listener so the observation cannot be caused by test shutdown.
+	if err := client.WritePacket(&packet.Disconnect{}); err != nil {
+		t.Fatal(err)
 	}
-	_ = client.Close()
+	if err := client.Flush(); err != nil {
+		t.Fatal(err)
+	}
+	ended := waitForSessionObservation(t, ctx, a, true)
+	if ended.SessionID != started.SessionID {
+		t.Fatal("proxy did not close the same connection record")
+	}
 	_ = direct.Close()
 	<-listenerDone
 	sessions.Wait()
-	ended := a.sample(time.Now(), false)
-	if len(ended.Sessions) != 1 || ended.Sessions[0].SessionID != started.Sessions[0].SessionID || ended.Sessions[0].EndedAt == nil {
-		t.Fatal("proxy did not close the same connection record")
+}
+
+func waitForSessionObservation(t *testing.T, ctx context.Context, activity *gameActivity, ended bool) gameSession {
+	t.Helper()
+	for {
+		observed := activity.sample(time.Now(), false).Sessions
+		if len(observed) == 1 && (observed[0].EndedAt != nil) == ended {
+			return observed[0]
+		}
+		select {
+		case <-ctx.Done():
+			t.Fatalf("proxy did not record the expected session state (ended=%t)", ended)
+		case <-time.After(10 * time.Millisecond):
+		}
 	}
 }
 
 // Supply an identity after the test's offline login. The production listener
 // verifies Xbox authentication before delivering the same identity interface.
-type activityFixtureListener struct{ listener }
+type activityFixtureListener struct{ Listener }
 
 func (l activityFixtureListener) Accept() (session.Conn, error) {
-	conn, err := l.listener.Accept()
+	conn, err := l.Listener.Accept()
 	if err != nil {
 		return nil, err
 	}
@@ -258,7 +306,7 @@ func (l activityFixtureListener) Accept() (session.Conn, error) {
 }
 
 func (l activityFixtureListener) Disconnect(conn session.Conn, reason string) error {
-	return l.listener.Disconnect(conn.(activityFixtureConn).Conn, reason)
+	return l.Listener.Disconnect(conn.(activityFixtureConn).Conn, reason)
 }
 
 type activityFixtureConn struct{ *minecraft.Conn }

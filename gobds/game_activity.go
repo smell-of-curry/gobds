@@ -217,7 +217,7 @@ func (a *gameActivity) send(ctx context.Context, batch activityBatch) error {
 	if err != nil {
 		return fmt.Errorf("send reporting request")
 	}
-	defer res.Body.Close()
+	defer func() { _ = res.Body.Close() }()
 	if res.StatusCode != http.StatusAccepted {
 		return fmt.Errorf("reporting endpoint returned HTTP %d", res.StatusCode)
 	}
