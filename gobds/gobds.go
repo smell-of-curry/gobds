@@ -32,7 +32,8 @@ type GoBDS struct {
 
 	started atomic.Pointer[time.Time]
 
-	servers []*Server
+	servers  []*Server
+	activity *gameActivityConfig
 
 	wg sync.WaitGroup
 }
@@ -45,9 +46,10 @@ func (c *Config) New() (*GoBDS, error) {
 	session.SetupRuntimeIDs()
 
 	gobds := &GoBDS{
-		conf:   c,
-		ctx:    ctx,
-		cancel: cancel,
+		conf:     c,
+		ctx:      ctx,
+		cancel:   cancel,
+		activity: gameActivityFromEnv(c.Log),
 	}
 
 	if len(c.Servers) == 0 {
@@ -81,7 +83,7 @@ func (gb *GoBDS) Listen() error {
 // listen handles a server and its sessions.
 func (gb *GoBDS) listen(srv *Server) {
 	wg := new(sync.WaitGroup)
-	ctx, cancel := context.WithCancel(context.Background())
+	ctx, cancel := context.WithCancel(gb.ctx)
 	defer cancel()
 
 	if !gb.initServer(srv) {
@@ -91,11 +93,18 @@ func (gb *GoBDS) listen(srv *Server) {
 	go gb.claimFetching(srv)
 	go gb.afkEvaluator(srv, ctx)
 
+	activity := gb.activity.world(srv.Name, srv.Log)
+	var activityDone chan struct{}
+	if activity != nil {
+		activityDone = make(chan struct{})
+		go func() {
+			defer close(activityDone)
+			activity.run(ctx)
+		}()
+	}
 	go func() {
-		<-gb.ctx.Done()
-		cancel()
+		<-ctx.Done()
 		srv.closeListeners()
-		wg.Wait()
 	}()
 
 	var acceptWG sync.WaitGroup
@@ -103,15 +112,25 @@ func (gb *GoBDS) listen(srv *Server) {
 	for _, l := range srv.Listeners {
 		go func(l Listener) {
 			defer acceptWG.Done()
-			gb.serveListener(srv, l, wg, ctx)
+			gb.serveListener(srv, l, wg, ctx, activity)
 		}(l)
 	}
 	acceptWG.Wait()
+	cancel()
+	wg.Wait()
+	if activity != nil {
+		<-activityDone
+		flushCtx, cancelFlush := context.WithTimeout(context.Background(), 4*time.Second)
+		defer cancelFlush()
+		if err := activity.flush(flushCtx, time.Now(), false); err != nil {
+			srv.Log.Warn("final game session report failed", "error", err)
+		}
+	}
 	gb.wg.Done()
 }
 
 // serveListener accepts connections on one listener until it is closed.
-func (gb *GoBDS) serveListener(srv *Server, l Listener, wg *sync.WaitGroup, ctx context.Context) {
+func (gb *GoBDS) serveListener(srv *Server, l Listener, wg *sync.WaitGroup, ctx context.Context, activity *gameActivity) {
 	for {
 		conn, err := l.Accept()
 		if err != nil {
@@ -137,8 +156,10 @@ func (gb *GoBDS) serveListener(srv *Server, l Listener, wg *sync.WaitGroup, ctx 
 			}
 
 			srv.AddSession(s)
+			activityID := activity.start(xuid, time.Now())
 			srv.Log.Info("player connected", "name", conn.IdentityData().DisplayName)
 			s.ReadPackets(ctx)
+			activity.end(activityID, time.Now())
 			srv.RemoveSession(s)
 			srv.Log.Info("player disconnected", "name", conn.IdentityData().DisplayName)
 		}()
@@ -258,7 +279,7 @@ func (gb *GoBDS) startGame(conn, serverConn session.Conn, srv *Server, ctx conte
 	gameData.WorldSeed = 0
 	gameData.ClientSideGeneration = false
 
-	var failed bool
+	var failed atomic.Bool
 	var g sync.WaitGroup
 	g.Add(2)
 	go func() {
@@ -267,7 +288,7 @@ func (gb *GoBDS) startGame(conn, serverConn session.Conn, srv *Server, ctx conte
 			if ok := errors.As(err, &disc); !ok {
 				gb.conf.Log.Error("start game failed", "err", err)
 			}
-			failed = true
+			failed.Store(true)
 		}
 		g.Done()
 	}()
@@ -277,13 +298,13 @@ func (gb *GoBDS) startGame(conn, serverConn session.Conn, srv *Server, ctx conte
 			if ok := errors.As(err, &disc); !ok {
 				gb.conf.Log.Error("spawn failed", "err", err)
 			}
-			failed = true
+			failed.Store(true)
 		}
 		g.Done()
 	}()
 	g.Wait()
 
-	if failed {
+	if failed.Load() {
 		_ = serverConn.Close()
 		return nil, fmt.Errorf("failed to start game")
 	}

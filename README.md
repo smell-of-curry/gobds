@@ -22,6 +22,30 @@ The public port is gobds. BDS stays on loopback, or wherever `RemoteAddress`
 points. The server-list pong is the proxy's own session count and the capacity
 in config, so a backend with LAN visibility off still shows the right numbers.
 
+## Gameplay session reporting
+
+Set `GAME_SESSIONS_URL` to the site's HTTPS ingest endpoint (for example,
+`https://api.pokebedrock.com/internal/game-sessions`), `GAME_SESSIONS_TOKEN` to
+its dedicated ingest credential, and `GAME_SESSIONS_WORLDS` to a comma-separated
+allowlist of production world names. The manager passes these environment
+variables to the fleet proxy only. Apply new settings by recreating the proxy
+container. Leave them unset on development and standalone proxies that should
+not report.
+
+An authenticated player who finishes spawning on a configured world gets one
+session UUID. Disconnects and transfers end the connection on that world.
+A successful connection to a new world starts a new UUID under the same XUID.
+Only the UUID, XUID, world and observation times are sent. The hub and
+connections that fail before completing spawn are outside this measurement.
+
+The proxy sends joins and disconnects in batches every five seconds and reports
+connected sessions and world coverage roughly once a minute, including for empty
+worlds. Failed deliveries retry in memory. Close records are retained for up to
+24 hours with a cap of 10,000 per world. The game continues during a reporting
+outage. Graceful shutdown attempts one final flush. An abrupt proxy exit can
+lose unsent observations. The last delivered heartbeat bounds measured playtime
+when no disconnect arrives.
+
 ## Why the packets stop here
 
 The Script API runs after BDS has accepted an action, and some client actions
