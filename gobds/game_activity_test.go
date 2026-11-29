@@ -53,8 +53,8 @@ func TestGameActivityReportsWorldCoverageAndRetriesTerminalSnapshots(t *testing.
 	}
 	a := cfg.world("gold", log)
 	start := time.Date(2026, 11, 28, 19, 30, 20, 0, time.UTC)
-	if cfg.world("BETA", log) != nil || a.start("0", start) != "" || a.start("", start) != "" {
-		t.Fatal("an excluded world or missing identity was accepted")
+	if cfg.world("BETA", log) != nil || a.start("0", start) != "" || a.start("", start) != "" || a.start("012345", start) != "" {
+		t.Fatal("an excluded world or invalid identity was accepted")
 	}
 	flush := func(at time.Time) error { return a.flush(t.Context(), at, true) }
 	if err := flush(start); err != nil {

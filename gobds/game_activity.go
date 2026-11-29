@@ -26,7 +26,7 @@ const (
 	activityTimestamp     = "2006-01-02T15:04:05.000Z"
 )
 
-var activityXUID = regexp.MustCompile(`^[0-9]{1,20}$`)
+var activityXUID = regexp.MustCompile(`^[1-9][0-9]{0,19}$`)
 
 type gameActivityConfig struct {
 	endpoint string
@@ -116,7 +116,7 @@ func (c *gameActivityConfig) world(name string, log *slog.Logger) *gameActivity 
 }
 
 func (a *gameActivity) start(xuid string, now time.Time) string {
-	if a == nil || !activityXUID.MatchString(xuid) || strings.Trim(xuid, "0") == "" {
+	if a == nil || !activityXUID.MatchString(xuid) {
 		return ""
 	}
 	id := uuid.NewString()
