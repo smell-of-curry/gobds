@@ -22,6 +22,13 @@ The public port is gobds. BDS stays on loopback, or wherever `RemoteAddress`
 points. The server-list pong is the proxy's own session count and the capacity
 in config, so a backend with LAN visibility off still shows the right numbers.
 
+## Docker release image
+
+Download `gobds-docker-linux-amd64.tar.gz` from a Forgejo release and run
+`docker load --input gobds-docker-linux-amd64.tar.gz`. The archive loads as
+`gobds:<release tag>`. Mount the configuration and publish the ports for the
+listeners you use, as shown in `docker-compose.yaml`.
+
 ## Gameplay session reporting
 
 Set `GAME_SESSIONS_URL` to the site's HTTPS ingest endpoint (for example,

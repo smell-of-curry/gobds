@@ -14,7 +14,6 @@ on:
 
 permissions:
   contents: write
-  packages: write
 
 jobs:
   build:
@@ -28,6 +27,8 @@ jobs:
     steps:
       - name: Checkout code
         uses: actions/checkout@v7
+        with:
+          persist-credentials: false
 
       - name: Set up Go
         uses: actions/setup-go@v7
@@ -59,10 +60,41 @@ jobs:
           echo "version=${next}" >> "$GITHUB_OUTPUT"
 
       - name: Build Windows executable
-        run: GOOS=windows GOARCH=amd64 go build -o gobds.exe .
+        run: GOOS=windows GOARCH=amd64 go build -o "$RUNNER_TEMP/gobds.exe" .
 
       - name: Build Linux executable
-        run: GOOS=linux GOARCH=amd64 go build -o gobds-linux .
+        run: GOOS=linux GOARCH=amd64 go build -o "$RUNNER_TEMP/gobds-linux" .
+
+      # Jobs are containers on a DinD daemon that mounts no socket into them.
+      # setup-buildx talks to unix:///var/run/docker.sock unless DOCKER_HOST
+      # points back across the bridge (see website-services/docs/forgejo.md).
+      - name: Point Docker at the runner daemon
+        run: |
+          host="$(bash scripts/ci-docker-host.sh)"
+          echo "DOCKER_HOST=${host}" >> "$GITHUB_ENV"
+          echo "using daemon at ${host}"
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v4
+
+      - name: Build and verify the Linux container archive
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          set -euo pipefail
+          image="gobds:v${VERSION}"
+          archive="$RUNNER_TEMP/gobds-docker-linux-amd64.tar"
+          docker buildx build \
+            --platform linux/amd64 \
+            --tag "$image" \
+            --label "org.opencontainers.image.revision=$GITHUB_SHA" \
+            --output "type=docker,dest=${archive}" \
+            .
+          gzip -n "$archive"
+          docker load --input "${archive}.gz"
+          trap 'docker image rm "$image" >/dev/null 2>&1 || true' EXIT
+          test "$(docker image inspect --format '{{.Os}}/{{.Architecture}}' "$image")" = 'linux/amd64'
+          docker run --rm --network none --entrypoint /bin/sh "$image" -ec 'test -x /app/gobds'
 
       # Replaces softprops/action-gh-release, which speaks the GitHub releases
       # API. bds-manager downloads gobds-linux from this release to update the
@@ -86,7 +118,7 @@ jobs:
               --arg tag "v${VERSION}" \
               --arg sha "${GITHUB_SHA}" \
               --arg name "Release ${VERSION}" \
-              '{tag_name: $tag, target_commitish: $sha, name: $name, draft: false, prerelease: false}')"
+              '{tag_name: $tag, target_commitish: $sha, name: $name, draft: true, prerelease: false}')"
 
             release_id="$(curl -sSf -X POST "${api}/releases" \
               -H "Authorization: token ${FORGEJO_TOKEN}" \
@@ -96,57 +128,23 @@ jobs:
           fi
 
           existing_assets="$(jq -r '.assets[]?.name // empty' <<<"${existing}")"
-          for asset in gobds.exe gobds-linux; do
-            [ -f "${asset}" ] || { echo "missing build artifact: ${asset}"; exit 1; }
+          for asset in gobds.exe gobds-linux gobds-docker-linux-amd64.tar.gz; do
+            [ -s "$RUNNER_TEMP/${asset}" ] || { echo "missing build artifact: ${asset}"; exit 1; }
             if grep -qx "${asset}" <<<"${existing_assets}"; then
               echo "Asset ${asset} already on v${VERSION}"
               continue
             fi
             curl -sSf -X POST "${api}/releases/${release_id}/assets?name=${asset}" \
               -H "Authorization: token ${FORGEJO_TOKEN}" \
-              -F "attachment=@${asset}" > /dev/null
+              -F "attachment=@$RUNNER_TEMP/${asset}" > /dev/null
             echo "Uploaded ${asset}"
           done
 
-      # Jobs are containers on a DinD daemon that mounts no socket into them.
-      # setup-buildx talks to unix:///var/run/docker.sock unless DOCKER_HOST
-      # points back across the bridge (see website-services/docs/forgejo.md).
-      - name: Point Docker at the runner daemon
-        run: |
-          host="$(bash scripts/ci-docker-host.sh)"
-          echo "DOCKER_HOST=${host}" >> "$GITHUB_ENV"
-          echo "using daemon at ${host}"
-
-      - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@v4
-
-      # ghcr.io rejects a Forgejo token, so the image publishes to this
-      # instance's own registry instead.
-      - name: Log in to the Forgejo container registry
-        uses: docker/login-action@v4
-        with:
-          registry: git.pokebedrock.com
-          username: ${{ github.actor }}
-          password: ${{ secrets.GITHUB_TOKEN }}
-
-      - name: Extract metadata (tags, labels) for Docker
-        id: meta
-        uses: docker/metadata-action@v6
-        with:
-          images: git.pokebedrock.com/${{ github.repository }}
-          tags: |
-            type=ref,event=branch
-            type=ref,event=pr
-            type=semver,pattern={{version}}
-            type=semver,pattern={{major}}.{{minor}}
-            type=sha,prefix={{branch}}-
-            type=raw,value=latest,enable={{is_default_branch}}
-
-      - name: Build and push Docker image
-        uses: docker/build-push-action@v7
-        with:
-          context: .
-          file: ./Dockerfile
-          push: true
-          tags: ${{ steps.meta.outputs.tags }}
-          labels: ${{ steps.meta.outputs.labels }}
+          # Managers query the latest release on boot. Publish the draft only
+          # after every asset is attached so they always find the Linux binary.
+          if [ "$(jq -r '.draft' <<<"${existing}")" != false ]; then
+            curl -sSf -X PATCH "${api}/releases/${release_id}" \
+              -H "Authorization: token ${FORGEJO_TOKEN}" \
+              -H 'Content-Type: application/json' \
+              -d '{"draft":false}' > /dev/null
+          fi
