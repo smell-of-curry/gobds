@@ -16,6 +16,7 @@ RemoteAddress = '127.0.0.1:19133'
 Transport = 'raknet' # Upstream (BDS) transport: ''/'raknet' (default) or 'nethernet'. When nethernet, RemoteAddress is the BDS signaling HTTP host:port (usually server-port). Hosts 0.0.0.0 / '' / :: are rewritten to 127.0.0.1.
 MOTD = 'Some server' # The name shown in the server list. Falls back to Name when empty.
 MaxPlayers = 85 # Capacity advertised in the server list. The proxy reports its own live player count against this, so status stays correct even if the backend hides its pong (e.g. enable-lan-visibility=false).
+UseServerPacks = false # Opt this world into an isolated local stack; true requires one or more Network.Servers.Packs entries.
 
 [Network.Servers.NetherNet] # Client-facing NetherNet (WebRTC, Bedrock 26.50) in addition to RakNet.
 Enabled = false # Serve GET/POST /v1/join on TCP LocalAddress so clients prefer NetherNet, falling back to RakNet.
@@ -37,6 +38,14 @@ Key = 'secret-key' # The API token needed to fetch claims
 
 # [Network.Servers.ClaimService]
 # Enabled = false
+
+# Optional isolated stack for this world. Set UseServerPacks = true above.
+# A configured server stack must be complete and local: every entry requires a
+# readable Path, and URL entries are rejected. Index 0 has highest priority.
+# [[Network.Servers.Packs]]
+# Path = 'resources/world-a/core.mcpack'
+# MinMemoryTier = 0
+# Language = ''
 
 [Border]
 Enabled = false # Whether to enable the world border

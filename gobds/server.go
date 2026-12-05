@@ -12,6 +12,7 @@ import (
 	"github.com/sandertv/gophertunnel/minecraft/protocol/login"
 	"github.com/smell-of-curry/gobds/gobds/claim"
 	"github.com/smell-of-curry/gobds/gobds/session"
+	"github.com/smell-of-curry/gobds/gobds/util/translator"
 )
 
 // ServerConfig ...
@@ -26,8 +27,13 @@ type ServerConfig struct {
 	// MOTD is the name shown in the server list. Falls back to Name when empty.
 	MOTD string
 	// MaxPlayers is the player capacity advertised in the server list.
-	MaxPlayers   int
-	ClaimService struct {
+	MaxPlayers int
+	// UseServerPacks opts this listener into an isolated, local resource-pack
+	// stack. It is deliberately separate from Resources.PacksRequired (which
+	// controls the client download prompt). When enabled, Packs must be non-empty.
+	UseServerPacks bool
+	Packs          []PackConfig `toml:"Packs"`
+	ClaimService   struct {
 		Enabled bool
 		URL     string
 		Key     string
@@ -52,6 +58,12 @@ func (s ServerConfig) validate() error {
 	if s.NetherNet.Enabled && s.NetherNet.UDPPort <= 0 {
 		return fmt.Errorf("nethernet UDPPort required when enabled")
 	}
+	if s.UseServerPacks && len(s.Packs) == 0 {
+		return fmt.Errorf("server-specific packs enabled but no packs configured")
+	}
+	if !s.UseServerPacks && len(s.Packs) != 0 {
+		return fmt.Errorf("server-specific packs configured but UseServerPacks is false")
+	}
 	return nil
 }
 
@@ -66,6 +78,9 @@ type Server struct {
 	ClaimFactory *claim.Factory
 	// TrafficMetrics aggregates rate and malformed-packet counters for this server.
 	TrafficMetrics *session.TrafficMetrics
+	// Translations is non-nil only for servers with an isolated pack stack.
+	// This keeps their entity names from leaking into the legacy proxy-global map.
+	Translations translator.MappedTranslations
 
 	Listeners      []Listener
 	StatusProvider minecraft.ServerStatusProvider

@@ -94,3 +94,34 @@ func TestSetupSkipsListedLanguageWithoutLangFile(t *testing.T) {
 		t.Fatalf("zz_SPLIT = %#v, %v", got, ok)
 	}
 }
+
+func TestLoadPacksMergesPriorityWithoutChangingGlobalTranslations(t *testing.T) {
+	const language = "zz_ISOLATED_STACK"
+	SetTranslationFor(language, map[string]string{"item.test": "global"})
+
+	low := packWithFiles(t, map[string]string{
+		"manifest.json":               testManifest,
+		"texts/languages.json":        `["` + language + `"]`,
+		"texts/" + language + ".lang": "item.test=low\nitem.low=low-only\n",
+	})
+	high := packWithFiles(t, map[string]string{
+		"manifest.json":               testManifest,
+		"texts/languages.json":        `["` + language + `"]`,
+		"texts/" + language + ".lang": "item.test=high\n",
+	})
+
+	loaded, err := LoadPacks([]*resource.Pack{high, low})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := loaded[language]["item.test"]; got != "high" {
+		t.Fatalf("isolated high-priority value = %q, want high", got)
+	}
+	if got := loaded[language]["item.low"]; got != "low-only" {
+		t.Fatalf("isolated lower-priority value = %q, want low-only", got)
+	}
+	global, ok := TranslationFor(language)
+	if !ok || global["item.test"] != "global" {
+		t.Fatalf("isolated load changed global translation: %#v", global)
+	}
+}

@@ -7,7 +7,6 @@ import (
 	"github.com/sandertv/gophertunnel/minecraft/protocol"
 	"github.com/sandertv/gophertunnel/minecraft/protocol/packet"
 	"github.com/smell-of-curry/gobds/gobds/entity"
-	"github.com/smell-of-curry/gobds/gobds/util/translator"
 )
 
 // AddActorHandler ...
@@ -66,9 +65,9 @@ func translateName(name string, entityType string, s *Session) string {
 
 // entityTranslatedName ...
 func entityTranslatedName(entityType string, s *Session) string {
-	t, ok := translator.TranslationFor(s.Locale())
+	t, ok := s.TranslationFor(s.Locale())
 	if !ok {
-		t, _ = translator.TranslationFor("en_US") // Default to american english.
+		t, _ = s.TranslationFor("en_US") // Default to american english.
 	}
 	translationKey := strings.Replace(entityType, "pokemon:", "pokeb:", 1)
 	name, ok := t["item."+translationKey]

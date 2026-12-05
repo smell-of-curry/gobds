@@ -9,6 +9,7 @@ import (
 	"github.com/smell-of-curry/gobds/gobds/entity"
 	"github.com/smell-of-curry/gobds/gobds/infra"
 	"github.com/smell-of-curry/gobds/gobds/util/area"
+	"github.com/smell-of-curry/gobds/gobds/util/translator"
 )
 
 // Config ...
@@ -29,6 +30,7 @@ type Config struct {
 
 	EntityFactory *entity.Factory
 	ClaimFactory  *claim.Factory
+	Translations  translator.MappedTranslations
 
 	Log *slog.Logger
 }
@@ -47,6 +49,7 @@ func (c Config) New() *Session {
 
 		entityFactory: c.EntityFactory,
 		claimFactory:  c.ClaimFactory,
+		translations:  c.Translations,
 
 		close: make(chan struct{}),
 		corrective: correctiveState{
