@@ -33,7 +33,7 @@ jobs:
       - name: Set up Go
         uses: actions/setup-go@v7
         with:
-          go-version: "1.26.0"
+          go-version-file: go.mod
 
       # Releases used to be tagged v${{ github.run_number }}. That counter is
       # per-forge and restarts at 1 here, which would collide with the v1..v185
