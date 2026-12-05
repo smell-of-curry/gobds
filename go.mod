@@ -2,6 +2,8 @@ module github.com/smell-of-curry/gobds
 
 go 1.26.0
 
+toolchain go1.26.11
+
 require (
 	github.com/avast/retry-go/v4 v4.7.0
 	github.com/df-mc/dragonfly v0.11.6
