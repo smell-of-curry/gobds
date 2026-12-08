@@ -383,7 +383,7 @@ func (c UserConfig) dialerFunc(remoteAddress, transport string, log *slog.Logger
 			// BDS login batches can pass gophertunnel's 16 MiB default.
 			MaxDecompressedLen: upstreamMaxDecompressedLen,
 		}
-		if transport == "nethernet" {
+		if transport == netherNetTransportName {
 			url := netherNetDialAddress(remoteAddress)
 			return d.DialContextNetwork(ctx, minecraft.NetherNet{
 				Signaling: endpoint.NewClient(),
@@ -396,7 +396,7 @@ func (c UserConfig) dialerFunc(remoteAddress, transport string, log *slog.Logger
 				Log: log,
 			}, url)
 		}
-		return d.DialContext(ctx, "raknet", remoteAddress)
+		return d.DialContext(ctx, rakNetTransportName, remoteAddress)
 	}
 }
 

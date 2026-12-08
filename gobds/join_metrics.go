@@ -19,7 +19,7 @@ const (
 	joinTransportCount
 )
 
-var joinTransportNames = [joinTransportCount]string{"raknet", "nethernet", "unknown"}
+var joinTransportNames = [joinTransportCount]string{rakNetTransportName, netherNetTransportName, "unknown"}
 
 func transportForListener(l Listener) joinTransport {
 	switch l.(type) {

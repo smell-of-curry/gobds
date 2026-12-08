@@ -49,9 +49,14 @@ type NetherNetConfig struct {
 	PublicIP string
 }
 
+const (
+	rakNetTransportName    = "raknet"
+	netherNetTransportName = "nethernet"
+)
+
 func (s ServerConfig) validate() error {
 	switch s.Transport {
-	case "", "raknet", "nethernet":
+	case "", rakNetTransportName, netherNetTransportName:
 	default:
 		return fmt.Errorf("unknown transport %q", s.Transport)
 	}
