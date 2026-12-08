@@ -6,7 +6,9 @@ import (
 	"encoding/json"
 	"fmt"
 	"log/slog"
+	"net"
 	"net/http"
+	"net/netip"
 	"net/url"
 	"os"
 	"regexp"
@@ -39,6 +41,7 @@ type gameActivityConfig struct {
 	token            string
 	worlds           map[string]bool
 	clientDimensions bool
+	countryLookup    func(netip.Addr) string
 	client           *http.Client
 }
 
@@ -87,6 +90,7 @@ type gameSession struct {
 	Language      string            `json:"language,omitempty"`
 	DeviceOS      protocol.DeviceOS `json:"deviceOS,omitempty"`
 	ClientVersion string            `json:"clientVersion,omitempty"`
+	Country       string            `json:"country,omitempty"`
 }
 
 type activityBatch struct {
@@ -126,7 +130,7 @@ func (c *gameActivityConfig) world(name string, log *slog.Logger) *gameActivity 
 	return &gameActivity{config: c, log: log, world: name, sessions: make(map[string]activitySession)}
 }
 
-func (a *gameActivity) start(xuid string, client login.ClientData, now time.Time) string {
+func (a *gameActivity) start(xuid string, client login.ClientData, remote net.Addr, now time.Time) string {
 	if a == nil || !activityXUID.MatchString(xuid) {
 		return ""
 	}
@@ -142,6 +146,7 @@ func (a *gameActivity) start(xuid string, client login.ClientData, now time.Time
 			observation.ClientVersion = version
 		}
 	}
+	observation.Country = a.config.countryAt(remote)
 	a.mu.Lock()
 	a.sessions[id] = activitySession{gameSession: observation}
 	a.mu.Unlock()
