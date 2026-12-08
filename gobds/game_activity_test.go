@@ -8,6 +8,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/netip"
 	"sync"
 	"testing"
 	"time"
@@ -52,10 +53,11 @@ func TestGameActivityReportsWorldCoverageAndRetriesTerminalSnapshots(t *testing.
 	cfg := &gameActivityConfig{
 		endpoint: server.URL, token: "fixture-token", client: server.Client(), worlds: map[string]bool{"GOLD": true, "SILVER": true},
 		clientDimensions: true,
+		countryLookup:    func(netip.Addr) string { return "US" },
 	}
 	a := cfg.world("gold", log)
 	start := time.Date(2026, 11, 28, 19, 30, 20, 0, time.UTC)
-	if cfg.world("BETA", log) != nil || a.start("0", login.ClientData{}, start) != "" || a.start("", login.ClientData{}, start) != "" || a.start("012345", login.ClientData{}, start) != "" {
+	if cfg.world("BETA", log) != nil || a.start("0", login.ClientData{}, nil, start) != "" || a.start("", login.ClientData{}, nil, start) != "" || a.start("012345", login.ClientData{}, nil, start) != "" {
 		t.Fatal("an excluded world or invalid identity was accepted")
 	}
 	flush := func(at time.Time) error { return a.flush(t.Context(), at, true) }
@@ -69,8 +71,8 @@ func TestGameActivityReportsWorldCoverageAndRetriesTerminalSnapshots(t *testing.
 	mu.Unlock()
 
 	client := login.ClientData{LanguageCode: "EN_us", DeviceOS: protocol.DeviceAndroid, GameVersion: "1.26.50"}
-	id := a.start("12345", client, start.Add(time.Second))
-	transfer := cfg.world("SILVER", log).start("12345", client, start.Add(70*time.Second))
+	id := a.start("12345", client, &net.UDPAddr{IP: net.ParseIP("1.1.1.1"), Port: 19132}, start.Add(time.Second))
+	transfer := cfg.world("SILVER", log).start("12345", client, nil, start.Add(70*time.Second))
 	if transfer == "" || transfer == id {
 		t.Fatal("a transferred player must have a separate world connection UUID")
 	}
@@ -112,9 +114,9 @@ func TestGameActivityReportsWorldCoverageAndRetriesTerminalSnapshots(t *testing.
 		t.Error("join, connected snapshot, or ordered coverage marker was incorrect")
 	}
 	for _, sample := range []gameSession{join, heartbeat, received[4].Sessions[0], received[5].Sessions[0]} {
-		if sample.Language != "en-US" || sample.DeviceOS != protocol.DeviceAndroid || sample.ClientVersion != "1.26.50" {
-			t.Errorf("client dimensions changed across snapshots: language=%q device=%v version=%q",
-				sample.Language, sample.DeviceOS, sample.ClientVersion)
+		if sample.Language != "en-US" || sample.DeviceOS != protocol.DeviceAndroid || sample.ClientVersion != "1.26.50" || sample.Country != "US" {
+			t.Errorf("client dimensions changed across snapshots: language=%q device=%v version=%q country=%q",
+				sample.Language, sample.DeviceOS, sample.ClientVersion, sample.Country)
 		}
 	}
 	for _, batch := range received[4:] {
@@ -141,7 +143,7 @@ func TestGameActivityOmitsDisabledAndUnsupportedClientDimensions(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			cfg := &gameActivityConfig{worlds: map[string]bool{"GOLD": true}, clientDimensions: test.enabled}
 			a := cfg.world("GOLD", log)
-			a.start("12345", test.client, now)
+			a.start("12345", test.client, nil, now)
 			sample := a.sample(now, false).Sessions[0]
 			encoded, err := json.Marshal(sample)
 			if err != nil {
@@ -151,7 +153,7 @@ func TestGameActivityOmitsDisabledAndUnsupportedClientDimensions(t *testing.T) {
 			if err := json.Unmarshal(encoded, &fields); err != nil {
 				t.Fatal(err)
 			}
-			for _, field := range []string{"language", "deviceOS", "clientVersion"} {
+			for _, field := range []string{"language", "deviceOS", "clientVersion", "country"} {
 				if _, present := fields[field]; present {
 					t.Errorf("unexpected client dimension %q", field)
 				}
@@ -189,7 +191,7 @@ func TestGameActivityBatchesBeforePublishingCoverage(t *testing.T) {
 	a := cfg.world("GOLD", slog.New(slog.NewTextHandler(io.Discard, nil)))
 	start := time.Now()
 	for i := 0; i <= activityMaxBatch; i++ {
-		a.start("12345", login.ClientData{}, start)
+		a.start("12345", login.ClientData{}, nil, start)
 	}
 	if err := a.flush(t.Context(), start, true); err == nil {
 		t.Fatal("expected the second batch to fail")

@@ -50,6 +50,13 @@ language, Bedrock device OS and game version for staff aggregates. Enable it
 after the website ingester accepts the optional fields. Unsupported fields are
 omitted. The feed excludes IP addresses, device identifiers and device models.
 
+Set `GAME_SESSIONS_COUNTRY_DB` to an absolute path to a provisioned, local
+GeoLite2-Country or GeoIP2-Country MMDB to include optional country codes for
+eligible direct RakNet peers. NetherNet and unresolved addresses remain unknown.
+The proxy reads the database at startup. Replace the host file atomically and
+recreate the proxy to activate an update. The proxy sends only the country code
+and makes no geolocation network requests.
+
 The proxy sends joins and disconnects in batches every five seconds and reports
 connected sessions and world coverage roughly once a minute, including for empty
 worlds. Failed deliveries retry in memory. Close records are retained for up to

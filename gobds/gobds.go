@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"net/netip"
 	"os"
 	"os/signal"
 	"sync"
@@ -69,6 +70,12 @@ func (gb *GoBDS) Listen() error {
 
 	gb.conf.Log.Info("starting gobds", "mc-version", protocol.CurrentVersion)
 
+	if gb.activity != nil {
+		if db := openGameCountryDB(gb.conf.Log); db != nil {
+			defer func() { _ = db.Close() }()
+			gb.activity.countryLookup = func(ip netip.Addr) string { return lookupGameCountry(db, ip) }
+		}
+	}
 	gb.wg.Add(len(gb.servers))
 	for _, srv := range gb.servers {
 		go gb.listen(srv)
@@ -156,7 +163,7 @@ func (gb *GoBDS) serveListener(srv *Server, l Listener, wg *sync.WaitGroup, ctx 
 			}
 
 			srv.AddSession(s)
-			activityID := activity.start(xuid, conn.ClientData(), time.Now())
+			activityID := activity.start(xuid, conn.ClientData(), conn.RemoteAddr(), time.Now())
 			srv.Log.Info("player connected", "name", conn.IdentityData().DisplayName)
 			s.ReadPackets(ctx)
 			activity.end(activityID, time.Now())
