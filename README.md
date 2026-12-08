@@ -42,8 +42,13 @@ not report.
 An authenticated player who finishes spawning on a configured world gets one
 session UUID. Disconnects and transfers end the connection on that world.
 A successful connection to a new world starts a new UUID under the same XUID.
-Only the UUID, XUID, world and observation times are sent. The hub and
-connections that fail before completing spawn are outside this measurement.
+The default feed carries the UUID, XUID, world and observation times. The hub
+and connections that fail before completing spawn are outside this measurement.
+
+Set `GAME_SESSIONS_CLIENT_DIMENSIONS=true` on the proxy to include client-reported
+language, Bedrock device OS and game version for staff aggregates. Enable it
+after the website ingester accepts the optional fields. Unsupported fields are
+omitted. The feed excludes IP addresses, device identifiers and device models.
 
 The proxy sends joins and disconnects in batches every five seconds and reports
 connected sessions and world coverage roughly once a minute, including for empty

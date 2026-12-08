@@ -156,7 +156,7 @@ func (gb *GoBDS) serveListener(srv *Server, l Listener, wg *sync.WaitGroup, ctx 
 			}
 
 			srv.AddSession(s)
-			activityID := activity.start(xuid, time.Now())
+			activityID := activity.start(xuid, conn.ClientData(), time.Now())
 			srv.Log.Info("player connected", "name", conn.IdentityData().DisplayName)
 			s.ReadPackets(ctx)
 			activity.end(activityID, time.Now())
