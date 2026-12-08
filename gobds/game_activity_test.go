@@ -202,6 +202,12 @@ func testGameActivityProxySession(t *testing.T, transport string) {
 		id.XUID = ""
 		return dialUpstream(id, client, ctx)
 	}}
+	srv.joins.startedAt = time.Now()
+	joinTransport := joinRakNet
+	if transport == "nethernet" {
+		joinTransport = joinNetherNet
+	}
+	offline.FetchResourcePacks = userCfg.listenConfig(srv, nil, joinTransport).FetchResourcePacks
 	dialer := minecraft.Dialer{
 		ErrorLog: log, IdentityData: login.IdentityData{DisplayName: "Telemetry"},
 	}
@@ -236,7 +242,7 @@ func testGameActivityProxySession(t *testing.T, transport string) {
 	var sessions sync.WaitGroup
 	listenerDone := make(chan struct{})
 	go func() {
-		gb.serveListener(srv, activityFixtureListener{direct}, &sessions, ctx, a)
+		gb.serveListener(srv, activityFixtureListener{direct}, &sessions, ctx, a, transportForListener(direct))
 		close(listenerDone)
 	}()
 
@@ -276,6 +282,22 @@ func testGameActivityProxySession(t *testing.T, transport string) {
 	_ = direct.Close()
 	<-listenerDone
 	sessions.Wait()
+
+	join := srv.joins.snapshot(srv.Name, time.Now()).Transports[transport]
+	if join.PackNegotiationsStarted != 1 || join.Accepted != 1 || join.InFlight != 0 ||
+		join.Outcomes["joined"] != 1 || join.SessionsEnded != 1 {
+		t.Fatalf("unexpected join metrics for %s: %+v", transport, join)
+	}
+	for _, phase := range joinPhaseNames {
+		histogram, ok := join.LatencyMS[phase]
+		var count uint64
+		for _, bucket := range histogram {
+			count += bucket
+		}
+		if !ok || count != 1 {
+			t.Errorf("join phase %s count = %d, want 1", phase, count)
+		}
+	}
 }
 
 func waitForSessionObservation(t *testing.T, ctx context.Context, activity *gameActivity, ended bool) gameSession {

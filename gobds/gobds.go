@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net"
 	"os"
 	"os/signal"
@@ -86,6 +87,7 @@ func (gb *GoBDS) listen(srv *Server) {
 	ctx, cancel := context.WithCancel(gb.ctx)
 	defer cancel()
 
+	srv.joins.startedAt = time.Now()
 	if !gb.initServer(srv) {
 		gb.wg.Done()
 		return
@@ -107,17 +109,25 @@ func (gb *GoBDS) listen(srv *Server) {
 		srv.closeListeners()
 	}()
 
+	joinMetricsDone := make(chan struct{})
+	go func() {
+		defer close(joinMetricsDone)
+		srv.joins.run(ctx, os.Stdout, srv.Name)
+	}()
+
 	var acceptWG sync.WaitGroup
 	acceptWG.Add(len(srv.Listeners))
 	for _, l := range srv.Listeners {
 		go func(l Listener) {
 			defer acceptWG.Done()
-			gb.serveListener(srv, l, wg, ctx, activity)
+			gb.serveListener(srv, l, wg, ctx, activity, transportForListener(l))
 		}(l)
 	}
 	acceptWG.Wait()
 	cancel()
 	wg.Wait()
+	<-joinMetricsDone
+	srv.joins.writeDelta(os.Stdout, srv.Name)
 	if activity != nil {
 		<-activityDone
 		flushCtx, cancelFlush := context.WithTimeout(context.Background(), 4*time.Second)
@@ -130,26 +140,35 @@ func (gb *GoBDS) listen(srv *Server) {
 }
 
 // serveListener accepts connections on one listener until it is closed.
-func (gb *GoBDS) serveListener(srv *Server, l Listener, wg *sync.WaitGroup, ctx context.Context, activity *gameActivity) {
+func (gb *GoBDS) serveListener(srv *Server, l Listener, wg *sync.WaitGroup, ctx context.Context, activity *gameActivity, transport joinTransport) {
 	for {
 		conn, err := l.Accept()
 		if err != nil {
 			return
 		}
 
+		// Minecraft's listener returns after login and pack negotiation.
+		acceptedAt := time.Now()
+		srv.joins.accepted(transport)
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
 			xuid := conn.IdentityData().XUID
 			if gb.conf.DuplicateXUIDEnabled {
 				if !srv.ReserveXUID(xuid) {
+					srv.joins.finished(transport, joinDuplicateXUID, nil)
 					_ = l.Disconnect(conn, "This account is already connected.")
 					return
 				}
 				defer srv.ReleaseXUID(xuid)
 			}
 
-			s, err := gb.accept(conn, srv, ctx)
+			var timings joinTimings
+			s, outcome, err := gb.accept(conn, srv, ctx, &timings)
+			if err == nil {
+				timings.observe(joinAcceptedToReady, acceptedAt)
+			}
+			srv.joins.finished(transport, outcome, &timings)
 			if err != nil {
 				_ = l.Disconnect(conn, err.Error())
 				return
@@ -159,6 +178,7 @@ func (gb *GoBDS) serveListener(srv *Server, l Listener, wg *sync.WaitGroup, ctx 
 			activityID := activity.start(xuid, time.Now())
 			srv.Log.Info("player connected", "name", conn.IdentityData().DisplayName)
 			s.ReadPackets(ctx)
+			srv.joins.sessionEnded(transport)
 			activity.end(activityID, time.Now())
 			srv.RemoveSession(s)
 			srv.Log.Info("player disconnected", "name", conn.IdentityData().DisplayName)
@@ -168,58 +188,74 @@ func (gb *GoBDS) serveListener(srv *Server, l Listener, wg *sync.WaitGroup, ctx 
 
 var errInvalidJoinPath = errors.New("you must join through the server hub to play")
 
-// accept accepts new connection.
-func (gb *GoBDS) accept(conn session.Conn, srv *Server, ctx context.Context) (*session.Session, error) {
-	identityData := conn.IdentityData()
+// admit applies the proxy's access checks after the Minecraft login handshake.
+func (gb *GoBDS) admit(conn session.Conn, srv *Server, ctx context.Context) (joinOutcome, error) {
 	if gb.conf.VPNService != nil {
 		if reason, allowed := gb.handleVPN(conn.LocalAddr(), ctx); !allowed {
-			return nil, errors.New(reason)
+			return joinVPNRejected, errors.New(reason)
 		}
 	}
+	identityData := conn.IdentityData()
 	if gb.conf.AuthenticationService != nil {
 		response, err := gb.conf.AuthenticationService.AuthenticationOf(identityData.XUID, ctx)
+		if errors.Is(err, authentication.ErrRecordNotFound) {
+			return joinHubAuthDenied, errors.New(text.Colourf("<red>%s.</red>", errInvalidJoinPath.Error()))
+		}
 		if err != nil {
-			disconnectionMessage := err.Error()
-			if errors.Is(err, authentication.ErrRecordNotFound) {
-				disconnectionMessage = text.Colourf("<red>%s.</red>", errInvalidJoinPath.Error())
-			}
-			return nil, errors.New(disconnectionMessage)
+			return joinHubAuthFailed, errors.New(err.Error())
 		}
 		if !response.Allowed {
-			return nil, errInvalidJoinPath
+			return joinHubAuthDenied, errInvalidJoinPath
 		}
 	}
-
-	identityData = conn.IdentityData()
-	clientData := conn.ClientData()
-	clientData.SelfSignedID = selfSignedIDFromXUID(identityData.XUID)
 
 	displayName := identityData.DisplayName
 	if !gb.handleWhitelisted(displayName) {
-		return nil, fmt.Errorf("you're not whitelisted")
+		return joinWhitelistRejected, fmt.Errorf("you're not whitelisted")
 	}
 	if auth := gb.conf.AuthenticationService; auth != nil && !auth.Enabled {
 		if !gb.handleSecureSlots(srv, displayName) {
-			return nil, fmt.Errorf("the server is at full capacity")
+			return joinCapacityRejected, fmt.Errorf("the server is at full capacity")
 		}
 	}
+	return joinSucceeded, nil
+}
+
+// accept admits and starts a post-login connection.
+func (gb *GoBDS) accept(conn session.Conn, srv *Server, ctx context.Context, timings *joinTimings) (*session.Session, joinOutcome, error) {
+	phaseStarted := time.Now()
+	if outcome, err := gb.admit(conn, srv, ctx); err != nil {
+		return nil, outcome, err
+	}
+	timings.observe(joinAdmission, phaseStarted)
+
+	identityData := conn.IdentityData()
+	clientData := conn.ClientData()
+	clientData.SelfSignedID = selfSignedIDFromXUID(identityData.XUID)
 
 	ctx2, cancel := context.WithTimeout(ctx, time.Minute)
-
 	defer cancel()
+	phaseStarted = time.Now()
 	serverConn, err := srv.DialerFunc(identityData, clientData, ctx2)
 	if err != nil {
 		srv.Log.Error("error dialing connection", "err", err)
-		return nil, fmt.Errorf("error dialing connection")
+		outcome := joinBackendDialFailed
+		if errors.Is(err, context.DeadlineExceeded) || errors.Is(ctx2.Err(), context.DeadlineExceeded) {
+			outcome = joinBackendDialTimeout
+		}
+		return nil, outcome, fmt.Errorf("error dialing connection")
 	}
+	timings.observe(joinBackendDial, phaseStarted)
 
+	phaseStarted = time.Now()
 	upstream, cleanup, err := prepareVoxelRegistry(conn, serverConn)
 	if err != nil {
 		_ = serverConn.Close()
-		return nil, err
+		return nil, joinRegistryFailed, err
 	}
+	timings.observe(joinRegistrySync, phaseStarted)
 	defer cleanup()
-	return gb.startGame(conn, upstream, srv, ctx)
+	return gb.startGame(conn, upstream, srv, ctx, timings)
 }
 
 // handleWhitelisted ensures that only whitelisted players can join.
@@ -273,40 +309,32 @@ func (gb *GoBDS) handleVPN(netAddr net.Addr, ctx context.Context) (reason string
 	return "VPN/Proxy connections are not allowed.", !m.Proxy
 }
 
-// startGame starts game for new connection.
-func (gb *GoBDS) startGame(conn, serverConn session.Conn, srv *Server, ctx context.Context) (*session.Session, error) {
+// startGame completes the backend spawn and client initialization in parallel.
+func (gb *GoBDS) startGame(conn, serverConn session.Conn, srv *Server, ctx context.Context, timings *joinTimings) (*session.Session, joinOutcome, error) {
 	gameData := serverConn.GameData()
 	gameData.WorldSeed = 0
 	gameData.ClientSideGeneration = false
 
-	var failed atomic.Bool
+	var clientErr, backendErr error
 	var g sync.WaitGroup
 	g.Add(2)
 	go func() {
-		if err := conn.StartGameContext(ctx, gameData); err != nil {
-			var disc minecraft.DisconnectError
-			if ok := errors.As(err, &disc); !ok {
-				gb.conf.Log.Error("start game failed", "err", err)
-			}
-			failed.Store(true)
-		}
-		g.Done()
+		defer g.Done()
+		start := time.Now()
+		clientErr = conn.StartGameContext(ctx, gameData)
+		recordSpawnTiming(timings, joinClientSpawn, start, clientErr, gb.conf.Log, "start game failed")
 	}()
 	go func() {
-		if err := serverConn.DoSpawnContext(ctx); err != nil {
-			var disc minecraft.DisconnectError
-			if ok := errors.As(err, &disc); !ok {
-				gb.conf.Log.Error("spawn failed", "err", err)
-			}
-			failed.Store(true)
-		}
-		g.Done()
+		defer g.Done()
+		start := time.Now()
+		backendErr = serverConn.DoSpawnContext(ctx)
+		recordSpawnTiming(timings, joinBackendSpawn, start, backendErr, gb.conf.Log, "spawn failed")
 	}()
 	g.Wait()
 
-	if failed.Load() {
+	if outcome := joinSpawnOutcome(clientErr, backendErr); outcome != joinSucceeded {
 		_ = serverConn.Close()
-		return nil, fmt.Errorf("failed to start game")
+		return nil, outcome, fmt.Errorf("failed to start game")
 	}
 	go srv.WriteItemRegistry(serverConn.GameData().Items)
 
@@ -334,7 +362,31 @@ func (gb *GoBDS) startGame(conn, serverConn session.Conn, srv *Server, ctx conte
 	}.New()
 
 	s.ForwardXUID(gb.conf.EncryptionKey)
-	return s, nil
+	return s, joinSucceeded, nil
+}
+
+func recordSpawnTiming(timings *joinTimings, phase joinPhase, start time.Time, err error, log *slog.Logger, message string) {
+	if err == nil {
+		timings.observe(phase, start)
+		return
+	}
+	var disconnect minecraft.DisconnectError
+	if !errors.As(err, &disconnect) {
+		log.Error(message, "err", err)
+	}
+}
+
+func joinSpawnOutcome(clientErr, backendErr error) joinOutcome {
+	switch {
+	case clientErr != nil && backendErr != nil:
+		return joinBothSpawnsFailed
+	case clientErr != nil:
+		return joinClientSpawnFailed
+	case backendErr != nil:
+		return joinBackendSpawnFailed
+	default:
+		return joinSucceeded
+	}
 }
 
 // Close closes all listeners.

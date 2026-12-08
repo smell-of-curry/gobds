@@ -93,6 +93,7 @@ type Server struct {
 	// pointer so late-registering sessions with duplicate XUIDs (e.g. a
 	// reconnect racing with an old connection) don't clobber one another.
 	sessions sync.Map
+	joins    joinMetrics
 	xuidMu   sync.Mutex
 	xuids    map[string]struct{}
 

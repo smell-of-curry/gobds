@@ -403,7 +403,7 @@ func (c UserConfig) dialerFunc(remoteAddress, transport string, log *slog.Logger
 // listenConfig returns the shared Minecraft listen config for a server.
 // Both the RakNet listener and the NetherNet listener use this config, so
 // FetchResourcePacks filters packs for each transport.
-func (c UserConfig) listenConfig(srv *Server, offers []packOffer) minecraft.ListenConfig {
+func (c UserConfig) listenConfig(srv *Server, offers []packOffer, transport joinTransport) minecraft.ListenConfig {
 	cfg := minecraft.ListenConfig{
 		AcceptedProtocols: []minecraft.Protocol{&voxelProtocol{Protocol: minecraft.DefaultProtocol}},
 		ErrorLog:          srv.Log,
@@ -417,6 +417,7 @@ func (c UserConfig) listenConfig(srv *Server, offers []packOffer) minecraft.List
 		// Called before ResourcePacksInfo (gophertunnel minecraft/conn.go:889).
 		// The returned slice replaces the listener's packs for this client.
 		FetchResourcePacks: func(_ login.IdentityData, client login.ClientData, _ []*resource.Pack) []*resource.Pack {
+			srv.joins.packNegotiationStarted(transport)
 			matched := filterPackOffers(offers, client.MemoryTier, client.LanguageCode)
 			return packsFrom(matched)
 		},

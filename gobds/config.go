@@ -127,13 +127,13 @@ func (c UserConfig) Config(log *slog.Logger) (Config, error) {
 		}
 		srv.ListenerFuncs = []ListenerFunc{
 			func() (Listener, error) {
-				return c.listenerFunc(srv, c.listenConfig(srv, packs))
+				return c.listenerFunc(srv, c.listenConfig(srv, packs, joinRakNet))
 			},
 		}
 		if server.NetherNet.Enabled {
 			nn := server.NetherNet
 			srv.ListenerFuncs = append(srv.ListenerFuncs, func() (Listener, error) {
-				return c.netherNetListener(srv, c.listenConfig(srv, packs), nn, netherNetListenOpts{})
+				return c.netherNetListener(srv, c.listenConfig(srv, packs, joinNetherNet), nn, netherNetListenOpts{})
 			})
 		}
 		conf.Servers = append(conf.Servers, srv)
