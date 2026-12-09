@@ -17,7 +17,7 @@ require (
 	github.com/pion/webrtc/v4 v4.2.27
 	github.com/restartfu/gophig v1.1.0
 	github.com/sandertv/go-raknet v1.15.2
-	github.com/sandertv/gophertunnel v1.63.1-0.20261030102901-0e179fc4bb08
+	github.com/sandertv/gophertunnel v1.64.0
 	github.com/tailscale/hujson v0.0.0-20260727124030-b80ff77dac4f
 )
 
@@ -64,3 +64,6 @@ require (
 	gopkg.in/yaml.v2 v2.4.0 // indirect
 	gopkg.in/yaml.v3 v3.0.1 // indirect
 )
+
+// Stage df-mc/dragonfly#1497 until protocol 2259 is available on the upstream module.
+replace github.com/df-mc/dragonfly => github.com/HashimTheArab/dragonfly v0.0.0-20261208212134-f4b37a869755
