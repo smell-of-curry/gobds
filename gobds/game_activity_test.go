@@ -8,6 +8,8 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/netip"
+	"reflect"
 	"sync"
 	"testing"
 	"time"
@@ -15,6 +17,7 @@ import (
 	"github.com/df-mc/go-nethernet"
 	"github.com/df-mc/go-nethernet/endpoint"
 	"github.com/sandertv/gophertunnel/minecraft"
+	"github.com/sandertv/gophertunnel/minecraft/protocol"
 	"github.com/sandertv/gophertunnel/minecraft/protocol/login"
 	"github.com/sandertv/gophertunnel/minecraft/protocol/packet"
 	"github.com/smell-of-curry/gobds/gobds/session"
@@ -50,10 +53,12 @@ func TestGameActivityReportsWorldCoverageAndRetriesTerminalSnapshots(t *testing.
 	log := slog.New(slog.NewTextHandler(io.Discard, nil))
 	cfg := &gameActivityConfig{
 		endpoint: server.URL, token: "fixture-token", client: server.Client(), worlds: map[string]bool{"GOLD": true, "SILVER": true},
+		clientDimensions: true,
+		countryLookup:    func(netip.Addr) string { return "US" },
 	}
 	a := cfg.world("gold", log)
 	start := time.Date(2026, 11, 28, 19, 30, 20, 0, time.UTC)
-	if cfg.world("BETA", log) != nil || a.start("0", start) != "" || a.start("", start) != "" || a.start("012345", start) != "" {
+	if cfg.world("BETA", log) != nil || a.start("0", login.ClientData{}, nil, start) != "" || a.start("", login.ClientData{}, nil, start) != "" || a.start("012345", login.ClientData{}, nil, start) != "" {
 		t.Fatal("an excluded world or invalid identity was accepted")
 	}
 	flush := func(at time.Time) error { return a.flush(t.Context(), at, true) }
@@ -66,8 +71,9 @@ func TestGameActivityReportsWorldCoverageAndRetriesTerminalSnapshots(t *testing.
 	}
 	mu.Unlock()
 
-	id := a.start("12345", start.Add(time.Second))
-	transfer := cfg.world("SILVER", log).start("12345", start.Add(70*time.Second))
+	client := login.ClientData{LanguageCode: "EN_us", DeviceOS: protocol.DeviceAndroid, GameVersion: "1.26.50"}
+	id := a.start("12345", client, &net.UDPAddr{IP: net.ParseIP("1.1.1.1"), Port: 19132}, start.Add(time.Second))
+	transfer := cfg.world("SILVER", log).start("12345", client, nil, start.Add(70*time.Second))
 	if transfer == "" || transfer == id {
 		t.Fatal("a transferred player must have a separate world connection UUID")
 	}
@@ -108,12 +114,52 @@ func TestGameActivityReportsWorldCoverageAndRetriesTerminalSnapshots(t *testing.
 		heartbeat.LastSeen != start.Add(time.Minute).Format(activityTimestamp) || !received[3].Heartbeat {
 		t.Error("join, connected snapshot, or ordered coverage marker was incorrect")
 	}
+	for _, sample := range []gameSession{join, heartbeat, received[4].Sessions[0], received[5].Sessions[0]} {
+		if sample.Language != "en-US" || sample.DeviceOS != protocol.DeviceAndroid || sample.ClientVersion != "1.26.50" || sample.Country != "US" {
+			t.Errorf("client dimensions changed across snapshots: language=%q device=%v version=%q country=%q",
+				sample.Language, sample.DeviceOS, sample.ClientVersion, sample.Country)
+		}
+	}
 	for _, batch := range received[4:] {
 		ended := batch.Sessions[0]
 		if ended.SessionID != id || ended.EndedAt == nil || *ended.EndedAt != start.Add(65*time.Second).Format(activityTimestamp) ||
 			ended.LastSeen != *ended.EndedAt || batch.ObservedAt < ended.LastSeen {
 			t.Error("terminal observation changed during retry")
 		}
+	}
+}
+
+func TestGameActivityOmitsDisabledAndUnsupportedClientDimensions(t *testing.T) {
+	log := slog.New(slog.NewTextHandler(io.Discard, nil))
+	now := time.Now()
+	tests := []struct {
+		name    string
+		enabled bool
+		client  login.ClientData
+	}{
+		{"disabled", false, login.ClientData{LanguageCode: "en_US", DeviceOS: protocol.DeviceAndroid, GameVersion: "1.26.50"}},
+		{"unsupported", true, login.ClientData{LanguageCode: "private free text", DeviceOS: protocol.DeviceLinux + 1, GameVersion: "1.26.50 custom"}},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			cfg := &gameActivityConfig{worlds: map[string]bool{"GOLD": true}, clientDimensions: test.enabled}
+			a := cfg.world("GOLD", log)
+			a.start("12345", test.client, nil, now)
+			sample := a.sample(now, false).Sessions[0]
+			encoded, err := json.Marshal(sample)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var fields map[string]json.RawMessage
+			if err := json.Unmarshal(encoded, &fields); err != nil {
+				t.Fatal(err)
+			}
+			for _, field := range []string{"language", "deviceOS", "clientVersion", "country"} {
+				if _, present := fields[field]; present {
+					t.Errorf("unexpected client dimension %q", field)
+				}
+			}
+		})
 	}
 }
 
@@ -146,7 +192,7 @@ func TestGameActivityBatchesBeforePublishingCoverage(t *testing.T) {
 	a := cfg.world("GOLD", slog.New(slog.NewTextHandler(io.Discard, nil)))
 	start := time.Now()
 	for i := 0; i <= activityMaxBatch; i++ {
-		a.start("12345", start)
+		a.start("12345", login.ClientData{}, nil, start)
 	}
 	if err := a.flush(t.Context(), start, true); err == nil {
 		t.Fatal("expected the second batch to fail")
@@ -184,6 +230,16 @@ func testGameActivityProxySession(t *testing.T, transport string) {
 		t.Fatal(err)
 	}
 	defer backend.Close()
+	voxelShapes := protocol.VoxelShapes{
+		Shapes: []protocol.VoxelShape{{
+			Cells:        protocol.VoxelCells{XSize: 1, YSize: 1, ZSize: 1, Storage: []uint8{1}},
+			XCoordinates: []float32{0, 1},
+			YCoordinates: []float32{0, 1},
+			ZCoordinates: []float32{0, 1},
+		}},
+		NameMap:          []protocol.VoxelShapeNameEntry{{Name: "test:unit_cube", ID: 0}},
+		CustomShapeCount: 1,
+	}
 	backendSpawned := make(chan error, 1)
 	go func() {
 		conn, err := backend.Accept()
@@ -191,10 +247,10 @@ func testGameActivityProxySession(t *testing.T, transport string) {
 			backendSpawned <- err
 			return
 		}
-		backendSpawned <- conn.(*minecraft.Conn).StartGameContext(ctx, minecraft.GameData{})
+		backendSpawned <- conn.(*minecraft.Conn).StartGameContext(ctx, minecraft.GameData{VoxelShapes: voxelShapes})
 	}()
 
-	cfg := &gameActivityConfig{worlds: map[string]bool{"GOLD": true}}
+	cfg := &gameActivityConfig{worlds: map[string]bool{"GOLD": true}, clientDimensions: true}
 	a := cfg.world("GOLD", log)
 	userCfg := UserConfig{}
 	dialUpstream := userCfg.dialerFunc(backend.Addr().String(), "raknet", log)
@@ -210,6 +266,7 @@ func testGameActivityProxySession(t *testing.T, transport string) {
 	offline.FetchResourcePacks = userCfg.listenConfig(srv, nil, joinTransport).FetchResourcePacks
 	dialer := minecraft.Dialer{
 		ErrorLog: log, IdentityData: login.IdentityData{DisplayName: "Telemetry"},
+		ClientData: login.ClientData{LanguageCode: "es_MX", DeviceOS: protocol.DeviceAndroid},
 	}
 	var direct Listener
 	var dialClient func() (*minecraft.Conn, error)
@@ -263,9 +320,17 @@ func testGameActivityProxySession(t *testing.T, transport string) {
 		t.Fatal("backend spawn did not complete")
 	}
 
+	if got := client.GameData().VoxelShapes; !reflect.DeepEqual(got, voxelShapes) {
+		t.Fatalf("client received voxel registry %+v, want %+v", got, voxelShapes)
+	}
+
 	started := waitForSessionObservation(t, ctx, a, false)
 	if started.XUID != "12345" {
 		t.Error("proxy did not record the joined identity")
+	}
+	if started.Language != "es-MX" || started.DeviceOS != protocol.DeviceAndroid || started.ClientVersion != protocol.CurrentVersion {
+		t.Errorf("proxy did not record the client's login dimensions: language=%q device=%v version=%q",
+			started.Language, started.DeviceOS, started.ClientVersion)
 	}
 	// Exercise the Bedrock leave message before tearing down the socket and
 	// listener so the observation cannot be caused by test shutdown.

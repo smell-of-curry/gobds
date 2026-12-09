@@ -6,7 +6,9 @@ import (
 	"encoding/json"
 	"fmt"
 	"log/slog"
+	"net"
 	"net/http"
+	"net/netip"
 	"net/url"
 	"os"
 	"regexp"
@@ -15,6 +17,8 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/sandertv/gophertunnel/minecraft/protocol"
+	"github.com/sandertv/gophertunnel/minecraft/protocol/login"
 )
 
 const (
@@ -26,13 +30,19 @@ const (
 	activityTimestamp     = "2006-01-02T15:04:05.000Z"
 )
 
-var activityXUID = regexp.MustCompile(`^[1-9][0-9]{0,19}$`)
+var (
+	activityXUID          = regexp.MustCompile(`^[1-9][0-9]{0,19}$`)
+	activityLanguage      = regexp.MustCompile(`^[a-z]{2,3}(?:_[a-z]{2})?$`)
+	activityClientVersion = regexp.MustCompile(`^[0-9]{1,4}(?:\.[0-9]{1,4}){2,4}$`)
+)
 
 type gameActivityConfig struct {
-	endpoint string
-	token    string
-	worlds   map[string]bool
-	client   *http.Client
+	endpoint         string
+	token            string
+	worlds           map[string]bool
+	clientDimensions bool
+	countryLookup    func(netip.Addr) string
+	client           *http.Client
 }
 
 func gameActivityFromEnv(log *slog.Logger) *gameActivityConfig {
@@ -56,6 +66,7 @@ func gameActivityFromEnv(log *slog.Logger) *gameActivityConfig {
 	}
 	return &gameActivityConfig{
 		endpoint: endpoint, token: token, worlds: worlds,
+		clientDimensions: strings.EqualFold(strings.TrimSpace(os.Getenv("GAME_SESSIONS_CLIENT_DIMENSIONS")), "true"),
 		client: &http.Client{
 			Timeout: 3 * time.Second,
 			CheckRedirect: func(_ *http.Request, _ []*http.Request) error {
@@ -70,12 +81,16 @@ func activityWorld(name string) string {
 }
 
 type gameSession struct {
-	SessionID string  `json:"sessionId"`
-	XUID      string  `json:"xuid"`
-	World     string  `json:"world"`
-	StartedAt string  `json:"startedAt"`
-	LastSeen  string  `json:"lastSeenAt"`
-	EndedAt   *string `json:"endedAt"`
+	SessionID     string            `json:"sessionId"`
+	XUID          string            `json:"xuid"`
+	World         string            `json:"world"`
+	StartedAt     string            `json:"startedAt"`
+	LastSeen      string            `json:"lastSeenAt"`
+	EndedAt       *string           `json:"endedAt"`
+	Language      string            `json:"language,omitempty"`
+	DeviceOS      protocol.DeviceOS `json:"deviceOS,omitempty"`
+	ClientVersion string            `json:"clientVersion,omitempty"`
+	Country       string            `json:"country,omitempty"`
 }
 
 type activityBatch struct {
@@ -115,18 +130,39 @@ func (c *gameActivityConfig) world(name string, log *slog.Logger) *gameActivity 
 	return &gameActivity{config: c, log: log, world: name, sessions: make(map[string]activitySession)}
 }
 
-func (a *gameActivity) start(xuid string, now time.Time) string {
+func (a *gameActivity) start(xuid string, client login.ClientData, remote net.Addr, now time.Time) string {
 	if a == nil || !activityXUID.MatchString(xuid) {
 		return ""
 	}
 	id := uuid.NewString()
 	at := now.UTC().Format(activityTimestamp)
+	observation := gameSession{SessionID: id, XUID: xuid, World: a.world, StartedAt: at, LastSeen: at}
+	if a.config.clientDimensions {
+		observation.Language = activityLanguageTag(client.LanguageCode)
+		if client.DeviceOS >= protocol.DeviceAndroid && client.DeviceOS <= protocol.DeviceLinux {
+			observation.DeviceOS = client.DeviceOS
+		}
+		if version := strings.TrimSpace(client.GameVersion); activityClientVersion.MatchString(version) {
+			observation.ClientVersion = version
+		}
+	}
+	observation.Country = a.config.countryAt(remote)
 	a.mu.Lock()
-	a.sessions[id] = activitySession{gameSession: gameSession{
-		SessionID: id, XUID: xuid, World: a.world, StartedAt: at, LastSeen: at,
-	}}
+	a.sessions[id] = activitySession{gameSession: observation}
 	a.mu.Unlock()
 	return id
+}
+
+func activityLanguageTag(value string) string {
+	normalized := normalizeLanguage(strings.TrimSpace(value))
+	if !activityLanguage.MatchString(normalized) {
+		return ""
+	}
+	language, region, hasRegion := strings.Cut(normalized, "_")
+	if hasRegion {
+		return language + "-" + strings.ToUpper(region)
+	}
+	return language
 }
 
 func (a *gameActivity) end(id string, now time.Time) {

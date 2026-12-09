@@ -21,14 +21,14 @@ func TestJoinMetricsCarriesPendingConnectionsAcrossIntervals(t *testing.T) {
 	var timings joinTimings
 	timings[joinAdmission] = joinTiming{duration: 10 * time.Millisecond, observed: true}
 	timings[joinBackendDial] = joinTiming{duration: time.Minute + 1, observed: true}
-	metrics.finished(joinNetherNet, joinRegistryFailed, &timings)
+	metrics.finished(joinNetherNet, joinClientSpawnFailed, &timings)
 	metrics.accepted(joinRakNet)
 	metrics.finished(joinRakNet, joinDuplicateXUID, nil)
 
 	second := metrics.snapshot("GOLD", start.Add(2*time.Minute))
 	nether = second.Transports["nethernet"]
 	raknet := second.Transports["raknet"]
-	if nether.Accepted != 0 || nether.InFlight != 0 || nether.Outcomes["registry_failed"] != 1 ||
+	if nether.Accepted != 0 || nether.InFlight != 0 || nether.Outcomes["client_spawn_failed"] != 1 ||
 		raknet.Accepted != 1 || raknet.InFlight != 0 || raknet.Outcomes["duplicate_xuid"] != 1 {
 		t.Fatalf("wrong second report: %+v", second)
 	}
@@ -36,7 +36,7 @@ func TestJoinMetricsCarriesPendingConnectionsAcrossIntervals(t *testing.T) {
 		nether.LatencyMS["backend_dial"][len(second.BucketUpperBoundsMS)] != 1 {
 		t.Fatalf("wrong boundary buckets: %+v", nether.LatencyMS)
 	}
-	if _, ok := nether.LatencyMS["registry_sync"]; ok {
+	if _, ok := nether.LatencyMS["client_spawn"]; ok {
 		t.Fatal("a failed phase should not produce a completion latency")
 	}
 

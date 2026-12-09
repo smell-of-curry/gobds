@@ -44,7 +44,6 @@ const (
 	joinCapacityRejected
 	joinBackendDialFailed
 	joinBackendDialTimeout
-	joinRegistryFailed
 	joinClientSpawnFailed
 	joinBackendSpawnFailed
 	joinBothSpawnsFailed
@@ -54,7 +53,7 @@ const (
 var joinOutcomeNames = [joinOutcomeCount]string{
 	"joined", "duplicate_xuid", "vpn_rejected", "hub_auth_denied", "hub_auth_failed",
 	"whitelist_rejected", "capacity_rejected", "backend_dial_failed", "backend_dial_timeout",
-	"registry_failed", "client_spawn_failed", "backend_spawn_failed", "both_spawns_failed",
+	"client_spawn_failed", "backend_spawn_failed", "both_spawns_failed",
 }
 
 type joinPhase uint8
@@ -62,7 +61,6 @@ type joinPhase uint8
 const (
 	joinAdmission joinPhase = iota
 	joinBackendDial
-	joinRegistrySync
 	joinClientSpawn
 	joinBackendSpawn
 	joinAcceptedToReady
@@ -70,7 +68,7 @@ const (
 )
 
 var joinPhaseNames = [joinPhaseCount]string{
-	"admission", "backend_dial", "registry_sync", "client_spawn", "backend_spawn", "accepted_to_ready",
+	"admission", "backend_dial", "client_spawn", "backend_spawn", "accepted_to_ready",
 }
 
 // The last bucket records durations above the largest finite boundary.

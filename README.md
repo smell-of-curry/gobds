@@ -42,8 +42,20 @@ not report.
 An authenticated player who finishes spawning on a configured world gets one
 session UUID. Disconnects and transfers end the connection on that world.
 A successful connection to a new world starts a new UUID under the same XUID.
-Only the UUID, XUID, world and observation times are sent. The hub and
-connections that fail before completing spawn are outside this measurement.
+The default feed carries the UUID, XUID, world and observation times. The hub
+and connections that fail before completing spawn are outside this measurement.
+
+Set `GAME_SESSIONS_CLIENT_DIMENSIONS=true` on the proxy to include client-reported
+language, Bedrock device OS and game version for staff aggregates. Enable it
+after the website ingester accepts the optional fields. Unsupported fields are
+omitted. The feed excludes IP addresses, device identifiers and device models.
+
+Set `GAME_SESSIONS_COUNTRY_DB` to an absolute path to a provisioned, local
+GeoLite2-Country or GeoIP2-Country MMDB to include optional country codes for
+eligible direct RakNet peers. NetherNet and unresolved addresses remain unknown.
+The proxy reads the database at startup. Replace the host file atomically and
+recreate the proxy to activate an update. The proxy sends only the country code
+and makes no geolocation network requests.
 
 The proxy sends joins and disconnects in batches every five seconds and reports
 connected sessions and world coverage roughly once a minute, including for empty
@@ -72,8 +84,8 @@ pending at the end of the interval. `sessions_ended` counts forwarding sessions
 that closed, including graceful shutdown. The latency histograms include
 completed phases. They use exclusive lower and inclusive upper bounds from
 `bucket_upper_bounds_ms`, with an overflow bucket after the final bound. The
-client and backend spawn phases run in parallel, so use `accepted_to_ready` for
-the combined latency.
+backend dial includes the upstream voxel registry handshake. Client and backend
+spawn run in parallel, so use `accepted_to_ready` for the combined latency.
 
 ## Why the packets stop here
 
