@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/netip"
+	"reflect"
 	"sync"
 	"testing"
 	"time"
@@ -229,6 +230,16 @@ func testGameActivityProxySession(t *testing.T, transport string) {
 		t.Fatal(err)
 	}
 	defer backend.Close()
+	voxelShapes := protocol.VoxelShapes{
+		Shapes: []protocol.VoxelShape{{
+			Cells:        protocol.VoxelCells{XSize: 1, YSize: 1, ZSize: 1, Storage: []uint8{1}},
+			XCoordinates: []float32{0, 1},
+			YCoordinates: []float32{0, 1},
+			ZCoordinates: []float32{0, 1},
+		}},
+		NameMap:          []protocol.VoxelShapeNameEntry{{Name: "test:unit_cube", ID: 0}},
+		CustomShapeCount: 1,
+	}
 	backendSpawned := make(chan error, 1)
 	go func() {
 		conn, err := backend.Accept()
@@ -236,7 +247,7 @@ func testGameActivityProxySession(t *testing.T, transport string) {
 			backendSpawned <- err
 			return
 		}
-		backendSpawned <- conn.(*minecraft.Conn).StartGameContext(ctx, minecraft.GameData{})
+		backendSpawned <- conn.(*minecraft.Conn).StartGameContext(ctx, minecraft.GameData{VoxelShapes: voxelShapes})
 	}()
 
 	cfg := &gameActivityConfig{worlds: map[string]bool{"GOLD": true}, clientDimensions: true}
@@ -301,6 +312,10 @@ func testGameActivityProxySession(t *testing.T, transport string) {
 		}
 	case <-ctx.Done():
 		t.Fatal("backend spawn did not complete")
+	}
+
+	if got := client.GameData().VoxelShapes; !reflect.DeepEqual(got, voxelShapes) {
+		t.Fatalf("client received voxel registry %+v, want %+v", got, voxelShapes)
 	}
 
 	started := waitForSessionObservation(t, ctx, a, false)
