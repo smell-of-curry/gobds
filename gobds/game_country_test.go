@@ -59,6 +59,21 @@ func TestGameCountryLookupOmitsInvalidCodesAndAddresses(t *testing.T) {
 	}
 }
 
+func TestGameCountryDBTypeAllowsOnlyCountryProducts(t *testing.T) {
+	accepted := []string{"GeoLite2-Country", "GeoIP2-Country", "DBIP-Country-Lite"}
+	for _, databaseType := range accepted {
+		if !isGameCountryDBType(databaseType) {
+			t.Errorf("country database %q was rejected", databaseType)
+		}
+	}
+	rejected := []string{"GeoLite2-City", "GeoIP2-City", "DBIP-City-Lite", "DBIP-ASN-Lite", ""}
+	for _, databaseType := range rejected {
+		if isGameCountryDBType(databaseType) {
+			t.Errorf("unexpected database type %q was accepted", databaseType)
+		}
+	}
+}
+
 func TestOpenGameCountryDBLeavesInvalidFilesDisabled(t *testing.T) {
 	log := slog.New(slog.NewTextHandler(io.Discard, nil))
 	invalid := filepath.Join(t.TempDir(), "country.mmdb")

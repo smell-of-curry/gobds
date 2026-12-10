@@ -51,11 +51,15 @@ after the website ingester accepts the optional fields. Unsupported fields are
 omitted. The feed excludes IP addresses, device identifiers and device models.
 
 Set `GAME_SESSIONS_COUNTRY_DB` to an absolute path to a provisioned, local
-GeoLite2-Country or GeoIP2-Country MMDB to include optional country codes for
-eligible direct RakNet peers. NetherNet and unresolved addresses remain unknown.
-The proxy reads the database at startup. Replace the host file atomically and
-recreate the proxy to activate an update. The proxy sends only the country code
+GeoLite2-Country, GeoIP2-Country or DB-IP Country Lite MMDB. The proxy reads
+country codes for eligible direct RakNet peers. NetherNet and unresolved addresses remain
+unknown. The proxy reads the database at startup. Replace the host file atomically
+and recreate the proxy to activate an update. The proxy sends only the country code
 and makes no geolocation network requests.
+
+When using DB-IP Country Lite, credit [IP Geolocation by DB-IP](https://db-ip.com)
+on dashboards that display the results. See the [DB-IP Country Lite download and
+CC BY 4.0 terms](https://db-ip.com/db/download/ip-to-country-lite).
 
 The proxy sends joins and disconnects in batches every five seconds and reports
 connected sessions and world coverage roughly once a minute, including for empty
