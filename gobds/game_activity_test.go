@@ -71,7 +71,7 @@ func TestGameActivityReportsWorldCoverageAndRetriesTerminalSnapshots(t *testing.
 	}
 	mu.Unlock()
 
-	client := login.ClientData{LanguageCode: "EN_us", DeviceOS: protocol.DeviceAndroid, GameVersion: "1.26.50"}
+	client := login.ClientData{LanguageCode: "EN_us", DeviceOS: protocol.DeviceAndroid, GameVersion: "1.26.50", MemoryTier: 3}
 	id := a.start("12345", client, &net.UDPAddr{IP: net.ParseIP("1.1.1.1"), Port: 19132}, start.Add(time.Second))
 	transfer := cfg.world("SILVER", log).start("12345", client, nil, start.Add(70*time.Second))
 	if transfer == "" || transfer == id {
@@ -115,9 +115,9 @@ func TestGameActivityReportsWorldCoverageAndRetriesTerminalSnapshots(t *testing.
 		t.Error("join, connected snapshot, or ordered coverage marker was incorrect")
 	}
 	for _, sample := range []gameSession{join, heartbeat, received[4].Sessions[0], received[5].Sessions[0]} {
-		if sample.Language != "en-US" || sample.DeviceOS != protocol.DeviceAndroid || sample.ClientVersion != "1.26.50" || sample.Country != "US" {
-			t.Errorf("client dimensions changed across snapshots: language=%q device=%v version=%q country=%q",
-				sample.Language, sample.DeviceOS, sample.ClientVersion, sample.Country)
+		if sample.Language != "en-US" || sample.DeviceOS != protocol.DeviceAndroid || sample.ClientVersion != "1.26.50" || sample.MemoryTier != 3 || sample.Country != "US" {
+			t.Errorf("client dimensions changed across snapshots: language=%q device=%v version=%q memoryTier=%d country=%q",
+				sample.Language, sample.DeviceOS, sample.ClientVersion, sample.MemoryTier, sample.Country)
 		}
 	}
 	for _, batch := range received[4:] {
@@ -137,8 +137,10 @@ func TestGameActivityOmitsDisabledAndUnsupportedClientDimensions(t *testing.T) {
 		enabled bool
 		client  login.ClientData
 	}{
-		{"disabled", false, login.ClientData{LanguageCode: "en_US", DeviceOS: protocol.DeviceAndroid, GameVersion: "1.26.50"}},
-		{"unsupported", true, login.ClientData{LanguageCode: "private free text", DeviceOS: protocol.DeviceLinux + 1, GameVersion: "1.26.50 custom"}},
+		{"disabled", false, login.ClientData{LanguageCode: "en_US", DeviceOS: protocol.DeviceAndroid, GameVersion: "1.26.50", MemoryTier: 3}},
+		{"unsupported", true, login.ClientData{LanguageCode: "private free text", DeviceOS: protocol.DeviceLinux + 1, GameVersion: "1.26.50 custom", MemoryTier: 5}},
+		{"negative memory tier", true, login.ClientData{MemoryTier: -1}},
+		{"ambiguous zero memory tier", true, login.ClientData{}},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
@@ -154,7 +156,7 @@ func TestGameActivityOmitsDisabledAndUnsupportedClientDimensions(t *testing.T) {
 			if err := json.Unmarshal(encoded, &fields); err != nil {
 				t.Fatal(err)
 			}
-			for _, field := range []string{"language", "deviceOS", "clientVersion", "country"} {
+			for _, field := range []string{"language", "deviceOS", "clientVersion", "memoryTier", "country"} {
 				if _, present := fields[field]; present {
 					t.Errorf("unexpected client dimension %q", field)
 				}
@@ -266,7 +268,8 @@ func testGameActivityProxySession(t *testing.T, transport string) {
 	offline.FetchResourcePacks = userCfg.listenConfig(srv, nil, joinTransport).FetchResourcePacks
 	dialer := minecraft.Dialer{
 		ErrorLog: log, IdentityData: login.IdentityData{DisplayName: "Telemetry"},
-		ClientData: login.ClientData{LanguageCode: "es_MX", DeviceOS: protocol.DeviceAndroid},
+		ClientData: login.ClientData{LanguageCode: "es_MX",
+			MemoryTier: 4, DeviceOS: protocol.DeviceAndroid},
 	}
 	var direct Listener
 	var dialClient func() (*minecraft.Conn, error)
@@ -328,9 +331,9 @@ func testGameActivityProxySession(t *testing.T, transport string) {
 	if started.XUID != "12345" {
 		t.Error("proxy did not record the joined identity")
 	}
-	if started.Language != "es-MX" || started.DeviceOS != protocol.DeviceAndroid || started.ClientVersion != protocol.CurrentVersion {
-		t.Errorf("proxy did not record the client's login dimensions: language=%q device=%v version=%q",
-			started.Language, started.DeviceOS, started.ClientVersion)
+	if started.Language != "es-MX" || started.DeviceOS != protocol.DeviceAndroid || started.ClientVersion != protocol.CurrentVersion || started.MemoryTier != 4 {
+		t.Errorf("proxy did not record the client's login dimensions: language=%q device=%v version=%q memoryTier=%d",
+			started.Language, started.DeviceOS, started.ClientVersion, started.MemoryTier)
 	}
 	// Exercise the Bedrock leave message before tearing down the socket and
 	// listener so the observation cannot be caused by test shutdown.
