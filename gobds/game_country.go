@@ -55,13 +55,21 @@ func openGameCountryDB(log *slog.Logger) *maxminddb.Reader {
 		log.Warn("game country telemetry disabled: could not open country database")
 		return nil
 	}
-	if (db.Metadata.DatabaseType != "GeoLite2-Country" && db.Metadata.DatabaseType != "GeoIP2-Country") ||
-		db.Verify() != nil {
+	if !isGameCountryDBType(db.Metadata.DatabaseType) || db.Verify() != nil {
 		_ = db.Close()
 		log.Warn("game country telemetry disabled: expected a valid Country MMDB")
 		return nil
 	}
 	return db
+}
+
+func isGameCountryDBType(databaseType string) bool {
+	switch databaseType {
+	case "GeoLite2-Country", "GeoIP2-Country", "DBIP-Country-Lite":
+		return true
+	default:
+		return false
+	}
 }
 
 func lookupGameCountry(db *maxminddb.Reader, ip netip.Addr) string {
