@@ -9,7 +9,9 @@ import (
 	"regexp"
 	"strings"
 
+	"github.com/df-mc/go-nethernet"
 	maxminddb "github.com/oschwald/maxminddb-golang/v2"
+	"github.com/pion/webrtc/v4"
 )
 
 var gameCountryCode = regexp.MustCompile(`^[A-Z]{2}$`)
@@ -81,14 +83,21 @@ func lookupGameCountry(db *maxminddb.Reader, ip netip.Addr) string {
 }
 
 func gameCountryAddress(remote net.Addr) netip.Addr {
-	// RakNet exposes the socket peer. NetherNet can expose a relay or an
-	// ambiguous ICE path, so it contributes an unknown country.
-	peer, ok := remote.(*net.UDPAddr)
-	if !ok || peer == nil || peer.Zone != "" || peer.Port <= 0 || peer.Port > 65535 {
-		return netip.Addr{}
+	var ip netip.Addr
+	switch peer := remote.(type) {
+	case *net.UDPAddr:
+		if peer == nil || peer.Zone != "" || peer.Port <= 0 || peer.Port > 65535 {
+			return netip.Addr{}
+		}
+		ip = peer.AddrPort().Addr()
+	case *nethernet.Addr:
+		if peer == nil {
+			return netip.Addr{}
+		}
+		ip = selectedNetherNetCountryAddress(peer.SelectedCandidate)
 	}
-	ip := peer.AddrPort().Addr().Unmap()
-	if !ip.IsGlobalUnicast() || ip.IsPrivate() || (ip.Is6() && !assignedIPv6CountrySpace.Contains(ip)) {
+	ip = ip.Unmap()
+	if ip.Zone() != "" || !ip.IsGlobalUnicast() || ip.IsPrivate() || (ip.Is6() && !assignedIPv6CountrySpace.Contains(ip)) {
 		return netip.Addr{}
 	}
 	for _, excluded := range excludedCountryNetworks {
@@ -97,6 +106,21 @@ func gameCountryAddress(remote net.Addr) netip.Addr {
 		}
 	}
 	return ip
+}
+
+// Only the nominated remote candidate describes the established connection.
+// Signaled-only candidates and remote TURN relays provide no country observation.
+func selectedNetherNetCountryAddress(candidate *webrtc.ICECandidate) netip.Addr {
+	if candidate == nil || candidate.Protocol != webrtc.ICEProtocolUDP || candidate.Port == 0 {
+		return netip.Addr{}
+	}
+	switch candidate.Typ {
+	case webrtc.ICECandidateTypeHost, webrtc.ICECandidateTypeSrflx, webrtc.ICECandidateTypePrflx:
+		ip, _ := netip.ParseAddr(candidate.Address)
+		return ip
+	default:
+		return netip.Addr{}
+	}
 }
 
 func (c *gameActivityConfig) countryAt(remote net.Addr) string {
