@@ -97,7 +97,7 @@ func gameCountryAddress(remote net.Addr) netip.Addr {
 		ip = selectedNetherNetCountryAddress(peer.SelectedCandidate)
 	}
 	ip = ip.Unmap()
-	if ip.Zone() != "" || !ip.IsGlobalUnicast() || ip.IsPrivate() || (ip.Is6() && !assignedIPv6CountrySpace.Contains(ip)) {
+	if !ip.IsGlobalUnicast() || ip.IsPrivate() || (ip.Is6() && !assignedIPv6CountrySpace.Contains(ip)) {
 		return netip.Addr{}
 	}
 	for _, excluded := range excludedCountryNetworks {
@@ -117,6 +117,9 @@ func selectedNetherNetCountryAddress(candidate *webrtc.ICECandidate) netip.Addr 
 	switch candidate.Typ {
 	case webrtc.ICECandidateTypeHost, webrtc.ICECandidateTypeSrflx, webrtc.ICECandidateTypePrflx:
 		ip, _ := netip.ParseAddr(candidate.Address)
+		if ip.Zone() != "" {
+			return netip.Addr{}
+		}
 		return ip
 	default:
 		return netip.Addr{}

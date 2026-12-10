@@ -52,15 +52,16 @@ func TestSelectedNetherNetGameCountryAddress(t *testing.T) {
 	}
 
 	for name, candidate := range map[string]*webrtc.ICECandidate{
-		"missing":    nil,
-		"relay":      {Address: "1.1.1.1", Port: 19132, Protocol: webrtc.ICEProtocolUDP, Typ: webrtc.ICECandidateTypeRelay},
-		"unknown":    {Address: "1.1.1.1", Port: 19132, Protocol: webrtc.ICEProtocolUDP},
-		"TCP":        {Address: "1.1.1.1", Port: 19132, Protocol: webrtc.ICEProtocolTCP, Typ: webrtc.ICECandidateTypeHost},
-		"unbound":    {Address: "1.1.1.1", Protocol: webrtc.ICEProtocolUDP, Typ: webrtc.ICECandidateTypeHost},
-		"private":    {Address: "192.168.0.1", Port: 19132, Protocol: webrtc.ICEProtocolUDP, Typ: webrtc.ICECandidateTypeHost},
-		"reserved":   {Address: "192.0.2.1", Port: 19132, Protocol: webrtc.ICEProtocolUDP, Typ: webrtc.ICECandidateTypeSrflx},
-		"invalid":    {Address: "peer.local", Port: 19132, Protocol: webrtc.ICEProtocolUDP, Typ: webrtc.ICECandidateTypeHost},
-		"zoned IPv6": {Address: "2606:4700:4700::1111%eth0", Port: 19132, Protocol: webrtc.ICEProtocolUDP, Typ: webrtc.ICECandidateTypeHost},
+		"missing":           nil,
+		"relay":             {Address: "1.1.1.1", Port: 19132, Protocol: webrtc.ICEProtocolUDP, Typ: webrtc.ICECandidateTypeRelay},
+		"unknown":           {Address: "1.1.1.1", Port: 19132, Protocol: webrtc.ICEProtocolUDP},
+		"TCP":               {Address: "1.1.1.1", Port: 19132, Protocol: webrtc.ICEProtocolTCP, Typ: webrtc.ICECandidateTypeHost},
+		"unbound":           {Address: "1.1.1.1", Protocol: webrtc.ICEProtocolUDP, Typ: webrtc.ICECandidateTypeHost},
+		"private":           {Address: "192.168.0.1", Port: 19132, Protocol: webrtc.ICEProtocolUDP, Typ: webrtc.ICECandidateTypeHost},
+		"reserved":          {Address: "192.0.2.1", Port: 19132, Protocol: webrtc.ICEProtocolUDP, Typ: webrtc.ICECandidateTypeSrflx},
+		"invalid":           {Address: "peer.local", Port: 19132, Protocol: webrtc.ICEProtocolUDP, Typ: webrtc.ICECandidateTypeHost},
+		"zoned IPv6":        {Address: "2606:4700:4700::1111%eth0", Port: 19132, Protocol: webrtc.ICEProtocolUDP, Typ: webrtc.ICECandidateTypeHost},
+		"zoned mapped IPv4": {Address: "::ffff:1.1.1.1%eth0", Port: 19132, Protocol: webrtc.ICEProtocolUDP, Typ: webrtc.ICECandidateTypeHost},
 	} {
 		peer := &nethernet.Addr{SelectedCandidate: candidate, Candidates: []webrtc.ICECandidate{advertised}}
 		if got := gameCountryAddress(peer); got.IsValid() {
