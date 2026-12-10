@@ -31,13 +31,41 @@ func TestGameCountryAddress(t *testing.T) {
 			t.Errorf("private or special-use address %s passed the filter", address)
 		}
 	}
-	for _, candidate := range []*webrtc.ICECandidate{
-		nil,
-		{Address: "1.1.1.1", Port: 19132, Typ: webrtc.ICECandidateTypeRelay},
-		{Address: "1.1.1.1", Port: 19132, Typ: webrtc.ICECandidateTypePrflx},
+}
+
+func TestSelectedNetherNetGameCountryAddress(t *testing.T) {
+	selected := webrtc.ICECandidate{
+		Address: "1.1.1.1", Port: 19132, Protocol: webrtc.ICEProtocolUDP,
+	}
+	advertised := webrtc.ICECandidate{
+		Address: "8.8.8.8", Port: 19132, Protocol: webrtc.ICEProtocolUDP, Typ: webrtc.ICECandidateTypeSrflx,
+	}
+	want := netip.MustParseAddr(selected.Address)
+	for _, candidateType := range []webrtc.ICECandidateType{
+		webrtc.ICECandidateTypeHost, webrtc.ICECandidateTypeSrflx, webrtc.ICECandidateTypePrflx,
 	} {
-		if got := gameCountryAddress(&nethernet.Addr{SelectedCandidate: candidate}); got.IsValid() {
-			t.Error("unverified NetherNet path passed the filter")
+		selected.Typ = candidateType
+		peer := &nethernet.Addr{SelectedCandidate: &selected, Candidates: []webrtc.ICECandidate{advertised}}
+		if got := gameCountryAddress(peer); got != want {
+			t.Errorf("selected %v candidate: got %s, want %s", candidateType, got, want)
+		}
+	}
+
+	for name, candidate := range map[string]*webrtc.ICECandidate{
+		"missing":           nil,
+		"relay":             {Address: "1.1.1.1", Port: 19132, Protocol: webrtc.ICEProtocolUDP, Typ: webrtc.ICECandidateTypeRelay},
+		"unknown":           {Address: "1.1.1.1", Port: 19132, Protocol: webrtc.ICEProtocolUDP},
+		"TCP":               {Address: "1.1.1.1", Port: 19132, Protocol: webrtc.ICEProtocolTCP, Typ: webrtc.ICECandidateTypeHost},
+		"unbound":           {Address: "1.1.1.1", Protocol: webrtc.ICEProtocolUDP, Typ: webrtc.ICECandidateTypeHost},
+		"private":           {Address: "192.168.0.1", Port: 19132, Protocol: webrtc.ICEProtocolUDP, Typ: webrtc.ICECandidateTypeHost},
+		"reserved":          {Address: "192.0.2.1", Port: 19132, Protocol: webrtc.ICEProtocolUDP, Typ: webrtc.ICECandidateTypeSrflx},
+		"invalid":           {Address: "peer.local", Port: 19132, Protocol: webrtc.ICEProtocolUDP, Typ: webrtc.ICECandidateTypeHost},
+		"zoned IPv6":        {Address: "2606:4700:4700::1111%eth0", Port: 19132, Protocol: webrtc.ICEProtocolUDP, Typ: webrtc.ICECandidateTypeHost},
+		"zoned mapped IPv4": {Address: "::ffff:1.1.1.1%eth0", Port: 19132, Protocol: webrtc.ICEProtocolUDP, Typ: webrtc.ICECandidateTypeHost},
+	} {
+		peer := &nethernet.Addr{SelectedCandidate: candidate, Candidates: []webrtc.ICECandidate{advertised}}
+		if got := gameCountryAddress(peer); got.IsValid() {
+			t.Errorf("%s candidate produced %s", name, got)
 		}
 	}
 }
