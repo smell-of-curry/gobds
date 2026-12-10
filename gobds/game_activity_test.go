@@ -282,7 +282,7 @@ func testGameActivityProxySession(t *testing.T, transport string) {
 		dialClient = func() (*minecraft.Conn, error) {
 			return dialer.DialContextNetwork(ctx, minecraft.NetherNet{
 				Signaling: endpoint.NewClient(), Dialer: nethernet.Dialer{
-					API: newNetherNetDialAPI(address), DisableTrickleICE: true, Log: log,
+					API: loopbackNetherNetAPI(t), DisableTrickleICE: true, Log: log,
 				}, Log: log,
 			}, address)
 		}

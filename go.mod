@@ -13,8 +13,8 @@ require (
 	github.com/go-jose/go-jose/v4 v4.1.9
 	github.com/google/uuid v1.6.0
 	github.com/oschwald/maxminddb-golang/v2 v2.9.1
-	github.com/pion/ice/v4 v4.4.9
-	github.com/pion/webrtc/v4 v4.2.27
+	github.com/pion/ice/v4 v4.4.10
+	github.com/pion/webrtc/v4 v4.2.29
 	github.com/restartfu/gophig v1.1.0
 	github.com/sandertv/go-raknet v1.15.2
 	github.com/sandertv/gophertunnel v1.64.1-0.20261209122122-cd60f72a0082
