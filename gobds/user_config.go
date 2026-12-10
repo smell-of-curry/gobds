@@ -383,7 +383,7 @@ func (c UserConfig) dialerFunc(remoteAddress, transport string, log *slog.Logger
 			// BDS login batches can pass gophertunnel's 16 MiB default.
 			MaxDecompressedLen: upstreamMaxDecompressedLen,
 		}
-		if transport == "nethernet" {
+		if transport == netherNetTransportName {
 			url := netherNetDialAddress(remoteAddress)
 			return d.DialContextNetwork(ctx, minecraft.NetherNet{
 				Signaling: endpoint.NewClient(),
@@ -396,14 +396,14 @@ func (c UserConfig) dialerFunc(remoteAddress, transport string, log *slog.Logger
 				Log: log,
 			}, url)
 		}
-		return d.DialContext(ctx, "raknet", remoteAddress)
+		return d.DialContext(ctx, rakNetTransportName, remoteAddress)
 	}
 }
 
 // listenConfig returns the shared Minecraft listen config for a server.
 // Both the RakNet listener and the NetherNet listener use this config, so
 // FetchResourcePacks filters packs for each transport.
-func (c UserConfig) listenConfig(srv *Server, offers []packOffer) minecraft.ListenConfig {
+func (c UserConfig) listenConfig(srv *Server, offers []packOffer, transport joinTransport) minecraft.ListenConfig {
 	cfg := minecraft.ListenConfig{
 		ErrorLog:       srv.Log,
 		StatusProvider: srv.StatusProvider,
@@ -416,6 +416,7 @@ func (c UserConfig) listenConfig(srv *Server, offers []packOffer) minecraft.List
 		// Called before ResourcePacksInfo (gophertunnel minecraft/conn.go:889).
 		// The returned slice replaces the listener's packs for this client.
 		FetchResourcePacks: func(_ login.IdentityData, client login.ClientData, _ []*resource.Pack) []*resource.Pack {
+			srv.joins.packNegotiationStarted(transport)
 			matched := filterPackOffers(offers, client.MemoryTier, client.LanguageCode)
 			return packsFrom(matched)
 		},

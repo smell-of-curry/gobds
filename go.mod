@@ -7,7 +7,7 @@ toolchain go1.26.11
 require (
 	github.com/avast/retry-go/v4 v4.7.0
 	github.com/df-mc/dragonfly v0.11.6
-	github.com/df-mc/go-nethernet v1.0.27
+	github.com/df-mc/go-nethernet v1.0.28-0.20261209093926-4181f32a84de
 	github.com/getsentry/sentry-go v0.50.0
 	github.com/go-gl/mathgl v1.2.0
 	github.com/go-jose/go-jose/v4 v4.1.9
@@ -17,7 +17,7 @@ require (
 	github.com/pion/webrtc/v4 v4.2.27
 	github.com/restartfu/gophig v1.1.0
 	github.com/sandertv/go-raknet v1.15.2
-	github.com/sandertv/gophertunnel v1.64.0
+	github.com/sandertv/gophertunnel v1.64.1-0.20261209122122-cd60f72a0082
 	github.com/tailscale/hujson v0.0.0-20260727124030-b80ff77dac4f
 )
 

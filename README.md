@@ -65,6 +65,28 @@ outage. Graceful shutdown attempts one final flush. An abrupt proxy exit can
 lose unsent observations. The last delivered heartbeat bounds measured playtime
 when no disconnect arrives.
 
+## Join performance metrics
+
+GoBDS emits one JSON line of type `join_metrics` and `schema_version` 1 to
+standard output per world per minute. A graceful stop emits the final partial
+interval. Use `started_at` and `ended_at` to group the data. The report contains
+no player identifiers, addresses, or packet payloads.
+
+Each transport reports `pack_negotiations_started` just before the proxy offers
+its resource packs, and `accepted` after the client completes the pack handshake.
+These are interval counts. A client can start negotiation in one interval and
+finish it in another. Failures before the first pack offer, transfer requests
+sent by the hub, and the client's terrain rendering are outside this measurement.
+
+Use `outcomes.joined` to measure completed session starts and the other outcome
+counts to identify the failing phase. `in_flight` shows post-accept joins still
+pending at the end of the interval. `sessions_ended` counts forwarding sessions
+that closed, including graceful shutdown. The latency histograms include
+completed phases. They use exclusive lower and inclusive upper bounds from
+`bucket_upper_bounds_ms`, with an overflow bucket after the final bound. The
+backend dial includes the upstream voxel registry handshake. Client and backend
+spawn run in parallel, so use `accepted_to_ready` for the combined latency.
+
 ## Why the packets stop here
 
 The Script API runs after BDS has accepted an action, and some client actions

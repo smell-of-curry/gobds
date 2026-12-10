@@ -11,8 +11,8 @@ github.com/coder/websocket v1.8.15/go.mod h1:NX3SzP+inril6yawo5CQXx8+fk145lPDC6p
 github.com/coreos/go-oidc/v3 v3.21.0 h1:wZo4Q9Pum8dYEj0eMUPrqR+kvuGkeUplbLpNCkBqoWM=
 github.com/coreos/go-oidc/v3 v3.21.0/go.mod h1:DYCf24+ncYi+XkIH97GY1+dqoRlbaSI26KVTCI9SrY4=
 github.com/creack/pty v1.1.9/go.mod h1:oKZEueFk5CKHvIhNR5MUki03XCEU+Q6VDXinZuGJ33E=
-github.com/df-mc/go-nethernet v1.0.27 h1:ZMljSMYgN7zmzCFe/V++A0AhhYcA26hk4Gr+OrEyM0I=
-github.com/df-mc/go-nethernet v1.0.27/go.mod h1:mAr8SKYJE76IwMZjqgtAQuMJbkzR0W+DS8MIV6CekZg=
+github.com/df-mc/go-nethernet v1.0.28-0.20261209093926-4181f32a84de h1:3G/bEV5N1xtvh1iERf/f30uM74cKE/3OkdzR08SzVA4=
+github.com/df-mc/go-nethernet v1.0.28-0.20261209093926-4181f32a84de/go.mod h1:zTbB9UO72aWCHgbu1MM0iCO0IQVd8f7Nck3l5DAHeVQ=
 github.com/df-mc/go-playfab/v2 v2.0.3 h1:7L46Zp1Ca17Mmw7Zd5m4kGDDr8XhzGbaEv9SN2GIYdk=
 github.com/df-mc/go-playfab/v2 v2.0.3/go.mod h1:CS3FV3tJlohvGQiX0IJiaYKOVNfy0p778B84oEVyxlw=
 github.com/df-mc/go-xsapi/v2 v2.0.3 h1:fQLw4k15OinFhagWjbSj0BwQXeDUmY8a1J8yquEod3w=
@@ -109,8 +109,8 @@ github.com/rogpeppe/go-internal v1.14.1 h1:UQB4HGPB6osV0SQTLymcB4TgvyWu6ZyliaW0t
 github.com/rogpeppe/go-internal v1.14.1/go.mod h1:MaRKkUm5W0goXpeCfT7UZI6fk/L7L7so1lCWt35ZSgc=
 github.com/sandertv/go-raknet v1.15.2 h1:PJD0ICQBkE7J7bSeI14eGqbD1aU0gxLBLJ35zjKnBIY=
 github.com/sandertv/go-raknet v1.15.2/go.mod h1:/yysjwfCXm2+2OY8mBazLzcxJ3irnylKCyG3FLgUPVU=
-github.com/sandertv/gophertunnel v1.64.0 h1:FZUEA3qta6APQ//MwSCaD1UYGgeMqhiKWcBZbhISC+k=
-github.com/sandertv/gophertunnel v1.64.0/go.mod h1:OpxxoP/hK8wJiy63u9ZADh3yZ/d1KpoZOY+m60e3zpc=
+github.com/sandertv/gophertunnel v1.64.1-0.20261209122122-cd60f72a0082 h1:sjZsRW19pnhRT8AP96AoyNg7veCNwbE0fJN/Qo4J61M=
+github.com/sandertv/gophertunnel v1.64.1-0.20261209122122-cd60f72a0082/go.mod h1:OpxxoP/hK8wJiy63u9ZADh3yZ/d1KpoZOY+m60e3zpc=
 github.com/segmentio/fasthash v1.0.3 h1:EI9+KE1EwvMLBWwjpRDc+fEM+prwxDYbslddQGtrmhM=
 github.com/segmentio/fasthash v1.0.3/go.mod h1:waKX8l2N8yckOgmSsXJi7x1ZfdKZ4x7KRMzBtS3oedY=
 github.com/stretchr/testify v1.12.1 h1:EuwCh5fleGS7H32xRwO3wRGT7DxrDhLAT6FF8MpWDWE=

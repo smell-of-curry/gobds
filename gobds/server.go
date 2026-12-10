@@ -49,9 +49,14 @@ type NetherNetConfig struct {
 	PublicIP string
 }
 
+const (
+	rakNetTransportName    = "raknet"
+	netherNetTransportName = "nethernet"
+)
+
 func (s ServerConfig) validate() error {
 	switch s.Transport {
-	case "", "raknet", "nethernet":
+	case "", rakNetTransportName, netherNetTransportName:
 	default:
 		return fmt.Errorf("unknown transport %q", s.Transport)
 	}
@@ -93,6 +98,7 @@ type Server struct {
 	// pointer so late-registering sessions with duplicate XUIDs (e.g. a
 	// reconnect racing with an old connection) don't clobber one another.
 	sessions sync.Map
+	joins    joinMetrics
 	xuidMu   sync.Mutex
 	xuids    map[string]struct{}
 
