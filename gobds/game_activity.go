@@ -90,6 +90,7 @@ type gameSession struct {
 	Language      string            `json:"language,omitempty"`
 	DeviceOS      protocol.DeviceOS `json:"deviceOS,omitempty"`
 	ClientVersion string            `json:"clientVersion,omitempty"`
+	MemoryTier    int               `json:"memoryTier,omitempty"`
 	Country       string            `json:"country,omitempty"`
 }
 
@@ -144,6 +145,10 @@ func (a *gameActivity) start(xuid string, client login.ClientData, remote net.Ad
 		}
 		if version := strings.TrimSpace(client.GameVersion); activityClientVersion.MatchString(version) {
 			observation.ClientVersion = version
+		}
+		// The decoder uses zero for both an omitted value and an explicit tier 0.
+		if client.MemoryTier > 0 && client.MemoryTier <= 4 {
+			observation.MemoryTier = client.MemoryTier
 		}
 	}
 	observation.Country = a.config.countryAt(remote)
