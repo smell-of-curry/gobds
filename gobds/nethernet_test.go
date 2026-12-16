@@ -11,6 +11,8 @@ import (
 
 	"github.com/df-mc/go-nethernet"
 	"github.com/df-mc/go-nethernet/endpoint"
+	"github.com/pion/ice/v4"
+	"github.com/pion/webrtc/v4"
 )
 
 func TestNetherNetListenerSmoke(t *testing.T) {
@@ -67,7 +69,7 @@ func TestNetherNetListenerSmoke(t *testing.T) {
 		accepted <- c
 	}()
 
-	conn, err := nethernet.Dialer{DisableTrickleICE: true}.DialContext(ctx, "http://"+ep.tcp.Addr().String(), endpoint.NewClient())
+	conn, err := nethernet.Dialer{DisableTrickleICE: true, API: loopbackNetherNetAPI(t)}.DialContext(ctx, "http://"+ep.tcp.Addr().String(), endpoint.NewClient())
 	if err != nil {
 		t.Fatalf("DialContext: %v", err)
 	}
@@ -97,4 +99,20 @@ func TestNetherNetDialAddressRewritesUnspecified(t *testing.T) {
 			t.Errorf("netherNetDialAddress(%q) = %q, want %q", tt.in, got, tt.want)
 		}
 	}
+}
+
+func loopbackNetherNetAPI(t *testing.T) *webrtc.API {
+	t.Helper()
+	udp, err := net.ListenPacket("udp4", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = udp.Close() })
+	var se webrtc.SettingEngine
+	se.SetICEUDPMux(webrtc.NewICEUDPMux(nil, udp))
+	se.SetIPFilter(func(ip net.IP) bool { return ip.IsLoopback() })
+	se.SetIncludeLoopbackCandidate(true)
+	se.SetICEMulticastDNSMode(ice.MulticastDNSModeDisabled)
+	se.SetNetworkTypes([]webrtc.NetworkType{webrtc.NetworkTypeUDP4})
+	return webrtc.NewAPI(webrtc.WithSettingEngine(se))
 }

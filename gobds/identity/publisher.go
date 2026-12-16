@@ -88,7 +88,19 @@ func (p *Publisher) Decode(data []byte, entityID, name, xuid string, now time.Ti
 
 // Publish sends only a validated assertion, never a command supplied by the addon.
 func (p *Publisher) Publish(ctx context.Context, assertion Assertion) error {
-	body, err := json.Marshal(assertion)
+	return p.send(ctx, assertion)
+}
+
+// Ready releases the already verified account only after client initialization.
+func (p *Publisher) Ready(ctx context.Context, assertion Assertion) error {
+	return p.send(ctx, struct {
+		Assertion
+		Phase string `json:"phase"`
+	}{assertion, "ready"})
+}
+
+func (p *Publisher) send(ctx context.Context, payload any) error {
+	body, err := json.Marshal(payload)
 	if err != nil {
 		return errors.New("identity encoding failed")
 	}

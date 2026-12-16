@@ -3,51 +3,47 @@ package session
 import (
 	"context"
 	"strconv"
-	"sync/atomic"
 	"time"
 
 	"github.com/sandertv/gophertunnel/minecraft/protocol/packet"
 	"github.com/smell-of-curry/gobds/gobds/identity"
 )
 
-// ScriptMessageHandler keeps broker challenges off the public client connection.
-// At most one request is in flight per session; retries are bounded by the addon.
-type ScriptMessageHandler struct{ publishing atomic.Bool }
+// ScriptMessageHandler handles fresh challenges after an addon reload. Only
+// the upstream reader touches the assertion. Client messages are discarded.
+type ScriptMessageHandler struct{ assertion identity.Assertion }
 
-// Handle consumes only the identity protocol and publishes backend challenges.
+// Handle consumes identity messages. A live session has already completed
+// client initialization, but a reload still requires a new verified assertion.
 func (h *ScriptMessageHandler) Handle(s *Session, pk packet.Packet, ctx *Context) error {
-	p := pk.(*packet.ScriptMessage)
-	if p.Identifier != identity.MessageID {
+	m := pk.(*packet.ScriptMessage)
+	if !identity.Reserved(m.Identifier) {
 		return nil
 	}
 	ctx.Cancel()
 	if ctx.Val() != s.server || s.identityPublisher == nil {
 		return nil
 	}
-	// Never use the upstream connection's copied IdentityData as the issuer.
-	authenticated := s.client.IdentityData()
-	assertion, ok := s.identityPublisher.Decode(p.Data,
-		strconv.FormatInt(s.server.GameData().EntityUniqueID, 10), authenticated.DisplayName, authenticated.XUID, time.Now())
-	if !ok || !h.publishing.CompareAndSwap(false, true) {
-		return nil
-	}
+	request, cancel := context.WithTimeout(context.Background(), 4*time.Second)
+	defer cancel()
 	go func() {
-		defer h.publishing.Store(false)
-		ctx, cancel := context.WithTimeout(context.Background(), 4*time.Second)
-		defer cancel()
-		done := make(chan struct{})
-		defer close(done)
-		go func() {
-			select {
-			case <-s.close:
-				cancel()
-			case <-done:
-			}
-		}()
-		if err := s.identityPublisher.Publish(ctx, assertion); err != nil && s.log != nil {
-			// Deliberately omit the payload, credentials, URL and account identifiers.
-			s.log.Warn("session identity delivery failed")
+		select {
+		case <-s.close:
+			cancel()
+		case <-request.Done():
 		}
 	}()
-	return nil
+	if identity.Matches(m, identity.VerifiedID, h.assertion) {
+		return s.identityPublisher.Ready(request, h.assertion)
+	}
+	if m.Identifier != identity.MessageID {
+		return nil
+	}
+	auth := s.client.IdentityData()
+	a, ok := s.identityPublisher.Decode(m.Data, strconv.FormatInt(s.server.GameData().EntityUniqueID, 10), auth.DisplayName, auth.XUID, time.Now())
+	if !ok {
+		return nil
+	}
+	h.assertion = a
+	return s.identityPublisher.Publish(request, a)
 }

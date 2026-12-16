@@ -16,6 +16,7 @@ import (
 	"github.com/df-mc/go-nethernet/endpoint"
 	"github.com/google/uuid"
 	"github.com/restartfu/gophig"
+	"github.com/restartfu/gophig/codecs"
 	"github.com/sandertv/gophertunnel/minecraft"
 	"github.com/sandertv/gophertunnel/minecraft/protocol/login"
 	"github.com/sandertv/gophertunnel/minecraft/resource"
@@ -60,6 +61,10 @@ type UserConfig struct {
 		PollInterval         string
 		MaxSnapshotAge       string
 	}
+	PingIndicator struct {
+		// Enabled defaults to true for existing configs that omit it.
+		Enabled *bool
+	}
 	AFKTimer struct {
 		Enabled         bool
 		TimeoutDuration string
@@ -103,9 +108,6 @@ type UserConfig struct {
 	TrafficProtection session.TrafficConfig
 	DuplicateXUID     struct {
 		Enabled bool
-	}
-	Encryption struct {
-		Key string
 	}
 }
 
@@ -179,6 +181,47 @@ func (c UserConfig) packs(log *slog.Logger) []packOffer {
 		}
 	}
 	return offers
+}
+
+// serverPacks loads a complete local stack for one configured world. Unlike
+// the legacy shared resource configuration, failures are fatal: returning a
+// partial stack could silently offer sibling-world assets on this endpoint.
+func (c UserConfig) serverPacks(server ServerConfig, log *slog.Logger) ([]packOffer, map[string]map[string]string, error) {
+	if !server.UseServerPacks || len(server.Packs) == 0 {
+		return nil, nil, errors.New("server-specific pack stack is absent")
+	}
+	offers := make([]packOffer, 0, len(server.Packs))
+	loaded := make([]*resource.Pack, 0, len(server.Packs))
+	for i, pc := range server.Packs {
+		if pc.URL != "" || pc.Path == "" {
+			return nil, nil, fmt.Errorf("pack %d must specify a local Path and no URL", i)
+		}
+		if pc.MinMemoryTier < 0 || pc.MinMemoryTier > 4 {
+			return nil, nil, fmt.Errorf("pack %d has invalid MinMemoryTier %d", i, pc.MinMemoryTier)
+		}
+		pack, err := resource.ReadPath(pc.Path)
+		if err != nil {
+			return nil, nil, fmt.Errorf("load pack %d from %q: %w", i, pc.Path, err)
+		}
+		offers = append(offers, packOffer{
+			id:   fmt.Sprintf("server-pack-%d", i),
+			pack: pack,
+			filter: packFilter{
+				MinMemoryTier: pc.MinMemoryTier,
+				Language:      pc.Language,
+			},
+		})
+		loaded = append(loaded, pack)
+	}
+	translations, err := translator.LoadPacks(loaded)
+	if err != nil {
+		return nil, nil, fmt.Errorf("load pack translations: %w", err)
+	}
+	if translations == nil {
+		translations = make(translator.MappedTranslations)
+	}
+	log.Info("loaded server-specific resource packs", "count", len(offers))
+	return offers, translations, nil
 }
 
 // readConfiguredPack loads one Resources.Packs entry. URL goes through
@@ -337,7 +380,7 @@ func (c UserConfig) dialerFunc(remoteAddress, transport string, log *slog.Logger
 			// BDS login batches can pass gophertunnel's 16 MiB default.
 			MaxDecompressedLen: upstreamMaxDecompressedLen,
 		}
-		if transport == "nethernet" {
+		if transport == netherNetTransportName {
 			url := netherNetDialAddress(remoteAddress)
 			return d.DialContextNetwork(ctx, minecraft.NetherNet{
 				Signaling: endpoint.NewClient(),
@@ -350,14 +393,14 @@ func (c UserConfig) dialerFunc(remoteAddress, transport string, log *slog.Logger
 				Log: log,
 			}, url)
 		}
-		return d.DialContext(ctx, "raknet", remoteAddress)
+		return d.DialContext(ctx, rakNetTransportName, remoteAddress)
 	}
 }
 
 // listenConfig returns the shared Minecraft listen config for a server.
 // Both the RakNet listener and the NetherNet listener use this config, so
 // FetchResourcePacks filters packs for each transport.
-func (c UserConfig) listenConfig(srv *Server, offers []packOffer) minecraft.ListenConfig {
+func (c UserConfig) listenConfig(srv *Server, offers []packOffer, transport joinTransport) minecraft.ListenConfig {
 	cfg := minecraft.ListenConfig{
 		ErrorLog:       srv.Log,
 		StatusProvider: srv.StatusProvider,
@@ -365,9 +408,12 @@ func (c UserConfig) listenConfig(srv *Server, offers []packOffer) minecraft.List
 		FlushRate:            time.Millisecond * time.Duration(c.Network.FlushRate),
 		ResourcePacks:        packsFrom(offers),
 		TexturePacksRequired: c.Resources.PacksRequired,
+		// Zero selects gophertunnel's 200 ms wait after every pack chunk.
+		ResourcePackDelivery: minecraft.ResourcePackDeliveryConfig{ChunkSendDelay: -1},
 		// Called before ResourcePacksInfo (gophertunnel minecraft/conn.go:889).
 		// The returned slice replaces the listener's packs for this client.
 		FetchResourcePacks: func(_ login.IdentityData, client login.ClientData, _ []*resource.Pack) []*resource.Pack {
+			srv.joins.packNegotiationStarted(transport)
 			matched := filterPackOffers(offers, client.MemoryTier, client.LanguageCode)
 			return packsFrom(matched)
 		},
@@ -471,6 +517,9 @@ func DefaultConfig() UserConfig {
 	c.Claims.PollInterval = claim.DefaultPollInterval.String()
 	c.Claims.MaxSnapshotAge = claim.DefaultMaxSnapshotAge.String()
 
+	pingIndicatorEnabled := true
+	c.PingIndicator.Enabled = &pingIndicatorEnabled
+
 	c.AFKTimer.Enabled = true
 	c.AFKTimer.TimeoutDuration = "10m"
 	c.AFKTimer.WarnApproaching = "4m"
@@ -493,13 +542,12 @@ func DefaultConfig() UserConfig {
 	c.TrafficProtection = session.DefaultTrafficConfig()
 	c.DuplicateXUID.Enabled = false
 
-	c.Encryption.Key = defaultKey
 	return c
 }
 
 // ReadConfig ...
 func ReadConfig() (UserConfig, error) {
-	g := gophig.NewGophig[UserConfig]("./config.toml", gophig.TOMLMarshaler{}, os.ModePerm)
+	g := gophig.NewGophig[UserConfig]("./config.toml", codecs.TOMLMarshaler{}, os.ModePerm)
 	_, err := g.LoadConf()
 	if os.IsNotExist(err) {
 		err = g.SaveConf(DefaultConfig())

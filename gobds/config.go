@@ -22,10 +22,10 @@ import (
 type Config struct {
 	Servers               []*Server
 	SecuredSlots          int
-	EncryptionKey         string
 	AuthenticationService *authentication.Service
 	VPNService            *vpn.Service
 	AFKTimer              *infra.AFKTimer
+	DisablePingIndicator  bool
 	Whitelist             *whitelist.Whitelist
 	Border                *area.Area2D
 	ClaimPrefilter        bool
@@ -57,7 +57,6 @@ func (c UserConfig) Config(log *slog.Logger) (Config, error) {
 
 	conf := Config{
 		SecuredSlots:          c.Network.SecuredSlots,
-		EncryptionKey:         c.Encryption.Key,
 		AuthenticationService: authentication.NewService(log, c.AuthenticationService),
 		VPNService: vpn.NewService(log, service.Config{
 			Enabled: c.VPNService.Enabled,
@@ -65,6 +64,7 @@ func (c UserConfig) Config(log *slog.Logger) (Config, error) {
 			Key:     c.VPNService.Key,
 		}, c.VPNService.WhitelistedCIDRs),
 		AFKTimer:             c.afkTimer(),
+		DisablePingIndicator: c.PingIndicator.Enabled != nil && !*c.PingIndicator.Enabled,
 		Whitelist:            c.whiteList(log),
 		Border:               c.makeBorder(),
 		ClaimPrefilter:       c.Claims.PrefilterEnabled,
@@ -91,11 +91,10 @@ func (c UserConfig) Config(log *slog.Logger) (Config, error) {
 			return Config{}, fmt.Errorf("server %q: invalid identity service configuration", server.Name)
 		}
 		srv := &Server{
-			IdentityPublisher:     publisher,
-			DisableLegacyIdentity: server.DisableLegacyIdentity,
-			Name:                  server.Name,
-			LocalAddress:          server.LocalAddress,
-			RemoteAddress:         server.RemoteAddress,
+			IdentityPublisher: publisher,
+			Name:              server.Name,
+			LocalAddress:      server.LocalAddress,
+			RemoteAddress:     server.RemoteAddress,
 
 			ClaimFactory: claim.NewFactory(
 				server.ClaimService,
@@ -110,6 +109,15 @@ func (c UserConfig) Config(log *slog.Logger) (Config, error) {
 
 			Log: log.With(slog.String("srv", server.Name)),
 		}
+		var packs []packOffer
+		if server.UseServerPacks {
+			packs, srv.Translations, err = c.serverPacks(server, srv.Log)
+			if err != nil {
+				return Config{}, fmt.Errorf("server %q resource packs: %w", server.Name, err)
+			}
+		} else {
+			packs = c.packs(srv.Log)
+		}
 		motd := server.MOTD
 		if motd == "" {
 			motd = server.Name
@@ -121,16 +129,15 @@ func (c UserConfig) Config(log *slog.Logger) (Config, error) {
 		srv.StatusProviderFunc = func() (minecraft.ServerStatusProvider, error) {
 			return newProxyStatusProvider(srv, motd, maxPlayers), nil
 		}
-		packs := c.packs(srv.Log)
 		srv.ListenerFuncs = []ListenerFunc{
 			func() (Listener, error) {
-				return c.listenerFunc(srv, c.listenConfig(srv, packs))
+				return c.listenerFunc(srv, c.listenConfig(srv, packs, joinRakNet))
 			},
 		}
 		if server.NetherNet.Enabled {
 			nn := server.NetherNet
 			srv.ListenerFuncs = append(srv.ListenerFuncs, func() (Listener, error) {
-				return c.netherNetListener(srv, c.listenConfig(srv, packs), nn, netherNetListenOpts{})
+				return c.netherNetListener(srv, c.listenConfig(srv, packs, joinNetherNet), nn, netherNetListenOpts{})
 			})
 		}
 		conf.Servers = append(conf.Servers, srv)

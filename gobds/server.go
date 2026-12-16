@@ -13,16 +13,15 @@ import (
 	"github.com/smell-of-curry/gobds/gobds/claim"
 	"github.com/smell-of-curry/gobds/gobds/identity"
 	"github.com/smell-of-curry/gobds/gobds/session"
+	"github.com/smell-of-curry/gobds/gobds/util/translator"
 )
 
 // ServerConfig ...
 type ServerConfig struct {
 	IdentityService identity.Config
-	// DisableLegacyIdentity stops the old encrypted chat handshake after old packs are retired.
-	DisableLegacyIdentity bool
-	Name                  string
-	LocalAddress          string
-	RemoteAddress         string
+	Name            string
+	LocalAddress    string
+	RemoteAddress   string
 	// Transport is the upstream (BDS) transport: ""/"raknet" (default) or "nethernet".
 	Transport string
 	// NetherNet configures the client-facing NetherNet listener (in addition to RakNet).
@@ -30,8 +29,13 @@ type ServerConfig struct {
 	// MOTD is the name shown in the server list. Falls back to Name when empty.
 	MOTD string
 	// MaxPlayers is the player capacity advertised in the server list.
-	MaxPlayers   int
-	ClaimService struct {
+	MaxPlayers int
+	// UseServerPacks opts this listener into an isolated, local resource-pack
+	// stack. It is deliberately separate from Resources.PacksRequired (which
+	// controls the client download prompt). When enabled, Packs must be non-empty.
+	UseServerPacks bool
+	Packs          []PackConfig `toml:"Packs"`
+	ClaimService   struct {
 		Enabled bool
 		URL     string
 		Key     string
@@ -47,31 +51,44 @@ type NetherNetConfig struct {
 	PublicIP string
 }
 
+const (
+	rakNetTransportName    = "raknet"
+	netherNetTransportName = "nethernet"
+)
+
 func (s ServerConfig) validate() error {
 	switch s.Transport {
-	case "", "raknet", "nethernet":
+	case "", rakNetTransportName, netherNetTransportName:
 	default:
 		return fmt.Errorf("unknown transport %q", s.Transport)
 	}
 	if s.NetherNet.Enabled && s.NetherNet.UDPPort <= 0 {
 		return fmt.Errorf("nethernet UDPPort required when enabled")
 	}
+	if s.UseServerPacks && len(s.Packs) == 0 {
+		return fmt.Errorf("server-specific packs enabled but no packs configured")
+	}
+	if !s.UseServerPacks && len(s.Packs) != 0 {
+		return fmt.Errorf("server-specific packs configured but UseServerPacks is false")
+	}
 	return nil
 }
 
 // Server represents a single server instance with its own Listener, DialerFunc, and minecraft.ServerStatusProvider.
 type Server struct {
-	IdentityPublisher     *identity.Publisher
-	DisableLegacyIdentity bool
-	Name                  string
-	LocalAddress          string
-	RemoteAddress         string
+	IdentityPublisher *identity.Publisher
+	Name              string
+	LocalAddress      string
+	RemoteAddress     string
 
 	// ClaimFactory is shared across all sessions on this server because claims are world-state
 	// fetched periodically from an external service.
 	ClaimFactory *claim.Factory
 	// TrafficMetrics aggregates rate and malformed-packet counters for this server.
 	TrafficMetrics *session.TrafficMetrics
+	// Translations is non-nil only for servers with an isolated pack stack.
+	// This keeps their entity names from leaking into the legacy proxy-global map.
+	Translations translator.MappedTranslations
 
 	Listeners      []Listener
 	StatusProvider minecraft.ServerStatusProvider
@@ -84,6 +101,7 @@ type Server struct {
 	// pointer so late-registering sessions with duplicate XUIDs (e.g. a
 	// reconnect racing with an old connection) don't clobber one another.
 	sessions sync.Map
+	joins    joinMetrics
 	xuidMu   sync.Mutex
 	xuids    map[string]struct{}
 

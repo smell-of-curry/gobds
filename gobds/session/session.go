@@ -21,8 +21,8 @@ import (
 	"github.com/smell-of-curry/gobds/gobds/entity"
 	"github.com/smell-of-curry/gobds/gobds/identity"
 	"github.com/smell-of-curry/gobds/gobds/infra"
-	"github.com/smell-of-curry/gobds/gobds/util"
 	"github.com/smell-of-curry/gobds/gobds/util/area"
+	"github.com/smell-of-curry/gobds/gobds/util/translator"
 )
 
 // Session ...
@@ -34,6 +34,7 @@ type Session struct {
 
 	entityFactory *entity.Factory
 	claimFactory  *claim.Factory
+	translations  translator.MappedTranslations
 
 	afkTimer *infra.AFKTimer
 	border   *area.Area2D
@@ -48,6 +49,8 @@ type Session struct {
 	corrective correctiveState
 	traffic    trafficState
 
+	disablePingIndicator bool
+
 	// lastForwardedPing is the last client latency (ms) sent to BDS via
 	// ForwardPing. -1 means nothing has been forwarded yet.
 	lastForwardedPing int64
@@ -58,6 +61,15 @@ type Session struct {
 
 	data *Data
 	log  *slog.Logger
+}
+
+// TranslationFor returns this server's isolated translation when configured,
+// otherwise it preserves the proxy-global legacy translation behavior.
+func (s *Session) TranslationFor(lang string) (map[string]string, bool) {
+	if s.translations != nil {
+		return translator.TranslationForMap(s.translations, lang)
+	}
+	return translator.TranslationFor(lang)
 }
 
 // afkState tracks per-session AFK bookkeeping used by the AFK evaluator.
@@ -257,6 +269,9 @@ func (s *Session) Ping() int64 {
 // BDS getPing() only sees proxy↔BDS (~0 on same box), so the behavior pack
 // must receive this via chat and drive the PHUD indicator itself.
 func (s *Session) ForwardPing() {
+	if s.disablePingIndicator {
+		return
+	}
 	ping := s.Ping()
 	if ping == s.lastForwardedPing {
 		return
@@ -319,6 +334,12 @@ func (s *Session) ReadPackets(ctx context.Context) {
 		for {
 			pk, err := s.server.ReadPacket()
 			if err != nil {
+				// Gophertunnel consumes the backend Disconnect packet. Forward
+				// only its player-facing message before the deferred close flushes it.
+				var reason minecraft.DisconnectError
+				if errors.As(err, &reason) && reason != "" {
+					s.WriteToClient(&packet.Disconnect{Message: string(reason)})
+				}
 				return
 			}
 			send, err := s.handlePacket(pk, s.server)
@@ -342,25 +363,6 @@ func (s *Session) wait(ctx context.Context) {
 			s.Disconnect("proxy closed")
 		}
 	}()
-}
-
-// ForwardXUID ...
-func (s *Session) ForwardXUID(encryptionKey string) {
-	name, xuid := s.IdentityData().DisplayName, s.IdentityData().XUID
-	message := "XUID=" + xuid + " | NAME=" + name
-
-	encryptedMessage, err := util.EncryptMessage(message, encryptionKey)
-	if err != nil {
-		s.log.Error("error encrypting message", "error", err)
-		return
-	}
-	s.WriteToServer(&packet.Text{
-		TextType:         packet.TextTypeChat,
-		NeedsTranslation: false,
-		SourceName:       s.ClientData().ThirdPartyName,
-		Message:          "[PROXY_XUID] " + encryptedMessage,
-		XUID:             xuid,
-	})
 }
 
 // Message ...

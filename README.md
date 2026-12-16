@@ -22,6 +22,75 @@ The public port is gobds. BDS stays on loopback, or wherever `RemoteAddress`
 points. The server-list pong is the proxy's own session count and the capacity
 in config, so a backend with LAN visibility off still shows the right numbers.
 
+## Docker release image
+
+Download `gobds-docker-linux-amd64.tar.gz` from a Forgejo release and run
+`docker load --input gobds-docker-linux-amd64.tar.gz`. The archive loads as
+`gobds:<release tag>`. Mount the configuration and publish the ports for the
+listeners you use, as shown in `docker-compose.yaml`.
+
+## Gameplay session reporting
+
+Set `GAME_SESSIONS_URL` to the site's HTTPS ingest endpoint (for example,
+`https://api.pokebedrock.com/internal/game-sessions`), `GAME_SESSIONS_TOKEN` to
+its dedicated ingest credential, and `GAME_SESSIONS_WORLDS` to a comma-separated
+allowlist of production world names. The manager passes these environment
+variables to the fleet proxy only. Apply new settings by recreating the proxy
+container. Leave them unset on development and standalone proxies that should
+not report.
+
+An authenticated player who finishes spawning on a configured world gets one
+session UUID. Disconnects and transfers end the connection on that world.
+A successful connection to a new world starts a new UUID under the same XUID.
+The default feed carries the UUID, XUID, world and observation times. The hub
+and connections that fail before completing spawn are outside this measurement.
+
+Set `GAME_SESSIONS_CLIENT_DIMENSIONS=true` on the proxy to include client-reported
+language, Bedrock device OS and game version for staff aggregates. Enable it
+after the website ingester accepts the optional fields. Unsupported fields are
+omitted. The feed excludes IP addresses, device identifiers and device models.
+
+Set `GAME_SESSIONS_COUNTRY_DB` to an absolute path to a provisioned, local
+GeoLite2-Country, GeoIP2-Country or DB-IP Country Lite MMDB. The proxy reads
+country codes for eligible direct RakNet peers. NetherNet and unresolved addresses remain
+unknown. The proxy reads the database at startup. Replace the host file atomically
+and recreate the proxy to activate an update. The proxy sends only the country code
+and makes no geolocation network requests.
+
+When using DB-IP Country Lite, credit [IP Geolocation by DB-IP](https://db-ip.com)
+on dashboards that display the results. See the [DB-IP Country Lite download and
+CC BY 4.0 terms](https://db-ip.com/db/download/ip-to-country-lite).
+
+The proxy sends joins and disconnects in batches every five seconds and reports
+connected sessions and world coverage roughly once a minute, including for empty
+worlds. Failed deliveries retry in memory. Close records are retained for up to
+24 hours with a cap of 10,000 per world. The game continues during a reporting
+outage. Graceful shutdown attempts one final flush. An abrupt proxy exit can
+lose unsent observations. The last delivered heartbeat bounds measured playtime
+when no disconnect arrives.
+
+## Join performance metrics
+
+GoBDS emits one JSON line of type `join_metrics` and `schema_version` 1 to
+standard output per world per minute. A graceful stop emits the final partial
+interval. Use `started_at` and `ended_at` to group the data. The report contains
+no player identifiers, addresses, or packet payloads.
+
+Each transport reports `pack_negotiations_started` just before the proxy offers
+its resource packs, and `accepted` after the client completes the pack handshake.
+These are interval counts. A client can start negotiation in one interval and
+finish it in another. Failures before the first pack offer, transfer requests
+sent by the hub, and the client's terrain rendering are outside this measurement.
+
+Use `outcomes.joined` to measure completed session starts and the other outcome
+counts to identify the failing phase. `in_flight` shows post-accept joins still
+pending at the end of the interval. `sessions_ended` counts forwarding sessions
+that closed, including graceful shutdown. The latency histograms include
+completed phases. They use exclusive lower and inclusive upper bounds from
+`bucket_upper_bounds_ms`, with an overflow bucket after the final bound. The
+backend dial includes the upstream voxel registry handshake. Client and backend
+spawn run in parallel, so use `accepted_to_ready` for the combined latency.
+
 ## Why the packets stop here
 
 The Script API runs after BDS has accepted an action, and some client actions
@@ -93,7 +162,7 @@ sequenceDiagram
 | --- | --- |
 | Resource packs | Served by the proxy from `[[Resources.Packs]]`. Clients do not receive BDS world packs. Each offer can require a minimum memory tier and a language. Filters are AND-ed. Tier `0` and an empty language match everyone. Index 0 is the highest priority. |
 | Item runtime IDs | Written to `item-registry-<server>.json` from the registry BDS sent. Add-on item IDs follow the host's directory order, so each machine's map is its own. |
-| XUID | BDS sees the proxy's connection. The player's XUID is delivered as encrypted chat, prefixed `[PROXY_XUID]`, using `[Encryption] Key`. |
+| XUID | Managed worlds verify the authenticated client through a scoped broker before account admission. |
 | Latency | Forwarded to BDS as `[PROXY_PING] <ms>` when it changes. |
 | Name tags | `pokemon:` entities get a per-client translation of the name the server sent, which one name tag cannot do. Nicknames marked with the nick prefix are left alone. See [docs/name_tags.md](docs/name_tags.md). |
 | AFK | Idle players are warned on a timer. Once the server is at or above `FullnessThreshold` (default 0.9), the longest-idle sessions are kicked first. |
@@ -177,9 +246,15 @@ are consumed without publishing. The broker validates nonce, instance, boot,
 addon session, entity, name and expiry before emitting a fixed console assertion.
 No assertion or credential is written into player chat.
 
-Deploy manager and this publisher before updating the addon. The old encrypted
-chat handshake remains enabled for old packs during a rolling deployment. Set
-`Network.Servers[].DisableLegacyIdentity = true` after that instance uses only
-the new addon; reverting an old pack requires re-enabling it. This does not change
-Xbox authentication, packet protections, claims, resource packs or production
-proxy topology. No database key migration is needed.
+Managed deployment requires a matching manager, proxy and addon. Keep older
+worlds pinned to their previous proxy until they upgrade together. This build
+does not emit an encrypted chat identity or read an encryption key.
+
+On backend spawn the proxy reads the challenge while the client is loading.
+The addon confirms verification with `engine:identity_verified`. Once the
+client finishes initialization, the proxy publishes the ready phase for this
+same session. The addon checks moderation and account data before returning
+`engine:identity_admitted`. Neither the broker's HTTP response nor the client
+spawn alone starts gameplay accounting. A closed backend or failed admission
+ends the join before a game session is recorded. Unrelated backend packets
+retain their order and pass through normal packet handlers after admission.

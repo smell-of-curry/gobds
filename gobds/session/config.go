@@ -10,6 +10,7 @@ import (
 	"github.com/smell-of-curry/gobds/gobds/identity"
 	"github.com/smell-of-curry/gobds/gobds/infra"
 	"github.com/smell-of-curry/gobds/gobds/util/area"
+	"github.com/smell-of-curry/gobds/gobds/util/translator"
 )
 
 // Config ...
@@ -20,6 +21,9 @@ type Config struct {
 
 	AFKTimer *infra.AFKTimer
 	Border   *area.Area2D
+	// DisablePingIndicator suppresses the ping chat packet. The zero value
+	// keeps forwarding enabled for callers that construct Config directly.
+	DisablePingIndicator bool
 
 	ClaimPrefilter     bool
 	ClaimDenyRendering bool
@@ -28,6 +32,7 @@ type Config struct {
 
 	EntityFactory *entity.Factory
 	ClaimFactory  *claim.Factory
+	Translations  translator.MappedTranslations
 
 	Log *slog.Logger
 }
@@ -47,6 +52,7 @@ func (c Config) New() *Session {
 
 		entityFactory: c.EntityFactory,
 		claimFactory:  c.ClaimFactory,
+		translations:  c.Translations,
 
 		close: make(chan struct{}),
 		corrective: correctiveState{
@@ -54,7 +60,8 @@ func (c Config) New() *Session {
 		},
 		traffic: newTrafficState(c.Traffic, c.TrafficMetrics),
 
-		lastForwardedPing: -1,
+		disablePingIndicator: c.DisablePingIndicator,
+		lastForwardedPing:    -1,
 
 		data: NewData(c.Client),
 		log:  c.Log,
