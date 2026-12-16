@@ -93,11 +93,26 @@ func (p *Publisher) Publish(ctx context.Context, assertion Assertion) error {
 
 // Ready releases the already verified account only after client initialization.
 func (p *Publisher) Ready(ctx context.Context, assertion Assertion) error {
-	return p.send(ctx, struct {
+	payload := struct {
 		Assertion
 		Phase string `json:"phase"`
-	}{assertion, "ready"})
+	}{assertion, "ready"}
+	// A lost reply may follow a successful console write. The broker coalesces
+	// identical ready requests for the same nonce. Never retry a rejected binding.
+	for attempt := 0; ; attempt++ {
+		err := p.send(ctx, payload)
+		if !errors.Is(err, errDelivery) || attempt == 2 {
+			return err
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(time.Duration(attempt+1) * 250 * time.Millisecond):
+		}
+	}
 }
+
+var errDelivery = errors.New("identity delivery failed")
 
 func (p *Publisher) send(ctx context.Context, payload any) error {
 	body, err := json.Marshal(payload)
@@ -112,10 +127,13 @@ func (p *Publisher) send(ctx context.Context, payload any) error {
 	req.Header.Set("Content-Type", "application/json")
 	res, err := p.client.Do(req)
 	if err != nil {
-		return errors.New("identity delivery failed")
+		return errDelivery
 	}
 	defer func() { _ = res.Body.Close() }()
 	_, _ = io.Copy(io.Discard, io.LimitReader(res.Body, 2048))
+	if res.StatusCode >= http.StatusInternalServerError {
+		return errDelivery
+	}
 	if res.StatusCode != http.StatusNoContent {
 		return errors.New("identity assertion rejected")
 	}

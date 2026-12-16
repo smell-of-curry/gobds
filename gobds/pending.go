@@ -154,5 +154,5 @@ func entryFailure(c session.Conn, err error) error {
 	if errors.As(err, &kick) && kick != "" {
 		return errors.New(string(kick))
 	}
-	return errors.New("Could not verify this connection. Please rejoin.")
+	return errors.New("Could not verify this connection. Please rejoin")
 }

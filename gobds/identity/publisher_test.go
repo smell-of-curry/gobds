@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -87,5 +88,41 @@ func TestEndpointValidationAndRedirectRefusal(t *testing.T) {
 	}
 	if p, err := New("ONE", Config{}); p != nil || err != nil {
 		t.Fatal("unconfigured publisher must stay disabled")
+	}
+}
+
+func TestReadyRetriesOnlyTransientFailure(t *testing.T) {
+	for _, status := range []int{503, 409, 403} {
+		t.Run(http.StatusText(status), func(t *testing.T) {
+			var calls atomic.Int32
+			a := Assertion{Challenge: fixture(), XUID: "12345"}
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				var body struct {
+					Assertion
+					Phase string `json:"phase"`
+				}
+				if json.NewDecoder(r.Body).Decode(&body) != nil || body.Assertion != a || body.Phase != "ready" {
+					t.Error("ready must preserve the original assertion")
+				}
+				if calls.Add(1) == 1 {
+					w.WriteHeader(status)
+					return
+				}
+				w.WriteHeader(204)
+			}))
+			defer srv.Close()
+			p, err := New("ONE", Config{srv.URL, "secret"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			err = p.Ready(t.Context(), a)
+			if status == 503 {
+				if calls.Load() != 2 || err != nil {
+					t.Fatal("transient error did not recover", err)
+				}
+			} else if calls.Load() != 1 || err == nil {
+				t.Fatal("rejected assertion was retried")
+			}
+		})
 	}
 }
