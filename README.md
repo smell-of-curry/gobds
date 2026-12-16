@@ -162,7 +162,7 @@ sequenceDiagram
 | --- | --- |
 | Resource packs | Served by the proxy from `[[Resources.Packs]]`. Clients do not receive BDS world packs. Each offer can require a minimum memory tier and a language. Filters are AND-ed. Tier `0` and an empty language match everyone. Index 0 is the highest priority. |
 | Item runtime IDs | Written to `item-registry-<server>.json` from the registry BDS sent. Add-on item IDs follow the host's directory order, so each machine's map is its own. |
-| XUID | BDS sees the proxy's connection. The player's XUID is delivered as encrypted chat, prefixed `[PROXY_XUID]`, using `[Encryption] Key`. |
+| XUID | Managed worlds verify the authenticated client through a scoped broker before account admission. |
 | Latency | Forwarded to BDS as `[PROXY_PING] <ms>` when it changes. |
 | Name tags | `pokemon:` entities get a per-client translation of the name the server sent, which one name tag cannot do. Nicknames marked with the nick prefix are left alone. See [docs/name_tags.md](docs/name_tags.md). |
 | AFK | Idle players are warned on a timer. Once the server is at or above `FullnessThreshold` (default 0.9), the longest-idle sessions are kicked first. |
@@ -230,3 +230,31 @@ MaxSnapshotAge = '45s'
 
 The `Key` is sent as the raw `Authorization` header, no `Bearer` prefix.
 Keep it in `config.toml`, not in git.
+
+### Session identity publisher
+
+`Network.Servers[].IdentityService` accepts `URL` and `Key` for that instance's
+bds-manager identity assertion endpoint. Omit both to keep the publisher disabled.
+Use HTTPS, or HTTP to a numeric loopback address; redirects are refused. The key
+is the instance's **publisher** credential, never the addon's challenge credential.
+
+The addon registers a short-lived challenge with manager, then sends it to its
+own connection as `engine:identity_challenge`. gobds consumes that backend-origin
+ScriptMessage, matches the backend entity ID and authenticated client name, and
+publishes the authenticated incoming connection's XUID. Client-origin challenges
+are consumed without publishing. The broker validates nonce, instance, boot,
+addon session, entity, name and expiry before emitting a fixed console assertion.
+No assertion or credential is written into player chat.
+
+Managed deployment requires a matching manager, proxy and addon. Keep older
+worlds pinned to their previous proxy until they upgrade together. This build
+does not emit an encrypted chat identity or read an encryption key.
+
+On backend spawn the proxy reads the challenge while the client is loading.
+The addon confirms verification with `engine:identity_verified`. Once the
+client finishes initialization, the proxy publishes the ready phase for this
+same session. The addon checks moderation and account data before returning
+`engine:identity_admitted`. Neither the broker's HTTP response nor the client
+spawn alone starts gameplay accounting. A closed backend or failed admission
+ends the join before a game session is recorded. Unrelated backend packets
+retain their order and pass through normal packet handlers after admission.

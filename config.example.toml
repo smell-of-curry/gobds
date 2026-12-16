@@ -123,6 +123,3 @@ Burst = 80
 
 [DuplicateXUID]
 Enabled = false # Reject simultaneous sessions for same non-empty XUID.
-
-[Encryption]
-Key = 'secret-key' # The Encryption key used for XUID messages to BDS

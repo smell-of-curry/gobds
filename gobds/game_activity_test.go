@@ -10,6 +10,7 @@ import (
 	"net/http/httptest"
 	"net/netip"
 	"reflect"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -217,11 +218,11 @@ func TestGameActivityBatchesBeforePublishingCoverage(t *testing.T) {
 
 func TestGameActivityTracksAnActualProxySession(t *testing.T) {
 	for _, transport := range []string{"raknet", "nethernet"} {
-		t.Run(transport, func(t *testing.T) { testGameActivityProxySession(t, transport) })
+		t.Run(transport, func(t *testing.T) { testGameActivityProxySession(t, transport, "") })
 	}
 }
 
-func testGameActivityProxySession(t *testing.T, transport string) {
+func testGameActivityProxySession(t *testing.T, transport, mode string) {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(t.Context(), 12*time.Second)
 	defer cancel()
@@ -242,6 +243,9 @@ func testGameActivityProxySession(t *testing.T, transport string) {
 		NameMap:          []protocol.VoxelShapeNameEntry{{Name: "test:unit_cube", ID: 0}},
 		CustomShapeCount: 1,
 	}
+	cfg := &gameActivityConfig{worlds: map[string]bool{"GOLD": true}, clientDimensions: true}
+	a := cfg.world("GOLD", log)
+	managed := newManagedFixture(t, mode)
 	backendSpawned := make(chan error, 1)
 	go func() {
 		conn, err := backend.Accept()
@@ -249,11 +253,14 @@ func testGameActivityProxySession(t *testing.T, transport string) {
 			backendSpawned <- err
 			return
 		}
-		backendSpawned <- conn.(*minecraft.Conn).StartGameContext(ctx, minecraft.GameData{VoxelShapes: voxelShapes})
+		b := conn.(*minecraft.Conn)
+		err = b.StartGameContext(ctx, minecraft.GameData{VoxelShapes: voxelShapes, EntityUniqueID: -123})
+		if err == nil && managed != nil {
+			err = managed.script(ctx, b, a)
+		}
+		backendSpawned <- err
 	}()
 
-	cfg := &gameActivityConfig{worlds: map[string]bool{"GOLD": true}, clientDimensions: true}
-	a := cfg.world("GOLD", log)
 	userCfg := UserConfig{}
 	dialUpstream := userCfg.dialerFunc(backend.Addr().String(), "raknet", log)
 	srv := &Server{Name: "GOLD", Log: log, LocalAddress: "127.0.0.1:0", DialerFunc: func(id login.IdentityData, client login.ClientData, ctx context.Context) (session.Conn, error) {
@@ -270,6 +277,10 @@ func testGameActivityProxySession(t *testing.T, transport string) {
 		ErrorLog: log, IdentityData: login.IdentityData{DisplayName: "Telemetry"},
 		ClientData: login.ClientData{LanguageCode: "es_MX",
 			MemoryTier: 4, DeviceOS: protocol.DeviceAndroid},
+	}
+	if managed != nil {
+		srv.IdentityPublisher = managed.publisher
+		dialer.PacketFunc = managed.pauseClient(ctx)
 	}
 	var direct Listener
 	var dialClient func() (*minecraft.Conn, error)
@@ -298,7 +309,7 @@ func testGameActivityProxySession(t *testing.T, transport string) {
 		dialClient = func() (*minecraft.Conn, error) { return dialer.DialContext(ctx, "raknet", l.Addr().String()) }
 	}
 	defer direct.Close()
-	gb := &GoBDS{conf: &Config{Log: log, EncryptionKey: "fixture"}}
+	gb := &GoBDS{conf: &Config{Log: log}}
 	var sessions sync.WaitGroup
 	listenerDone := make(chan struct{})
 	go func() {
@@ -307,6 +318,35 @@ func testGameActivityProxySession(t *testing.T, transport string) {
 	}()
 
 	client, err := dialClient()
+	if mode == "aborted" || mode == "denied" {
+		if err == nil {
+			defer client.Close()
+			err = client.DoSpawnContext(ctx)
+			_ = client.SetReadDeadline(time.Now().Add(4 * time.Second))
+			for err == nil {
+				_, err = client.ReadPacket()
+			}
+		}
+		if mode == "denied" && !strings.Contains(err.Error(), "Admission denied") {
+			t.Fatalf("lost backend kick: %v", err)
+		}
+		select {
+		case e := <-backendSpawned:
+			if e != nil {
+				t.Fatal(e)
+			}
+		case <-ctx.Done():
+			t.Fatal(ctx.Err())
+		}
+		_ = direct.Close()
+		<-listenerDone
+		sessions.Wait()
+		metrics := srv.joins.snapshot(srv.Name, time.Now()).Transports[transport]
+		if metrics.Outcomes["joined"] != 0 || metrics.InFlight != 0 || len(a.sample(time.Now(), false).Sessions) != 0 {
+			t.Fatal("failed admission counted as joined")
+		}
+		return
+	}
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -327,6 +367,26 @@ func testGameActivityProxySession(t *testing.T, transport string) {
 		t.Fatalf("client received voxel registry %+v, want %+v", got, voxelShapes)
 	}
 
+	if managed != nil {
+		_ = client.SetReadDeadline(time.Now().Add(3 * time.Second))
+		for _, want := range []string{"first", "second"} {
+			for {
+				pk, e := client.ReadPacket()
+				if e != nil {
+					t.Fatal(e)
+				}
+				if _, ok := pk.(*packet.ScriptMessage); ok {
+					t.Fatal("identity signal escaped to client")
+				}
+				if msg, ok := pk.(*packet.Text); ok {
+					if msg.Message != want {
+						t.Fatalf("out of order: %q", msg.Message)
+					}
+					break
+				}
+			}
+		}
+	}
 	started := waitForSessionObservation(t, ctx, a, false)
 	if started.XUID != "12345" {
 		t.Error("proxy did not record the joined identity")

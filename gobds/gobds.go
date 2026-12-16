@@ -314,13 +314,32 @@ func (gb *GoBDS) startGame(conn, serverConn session.Conn, srv *Server, ctx conte
 	gameData.WorldSeed = 0
 	gameData.ClientSideGeneration = false
 
-	var clientErr, backendErr error
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Minute)
+	defer cancel()
+	// A cancelled client must not leave an upstream player or an identity read behind.
+	upstream := serverConn
+	stop := context.AfterFunc(ctx, func() { _ = upstream.Close() })
+	defer stop()
+	defer watchClose(conn, cancel)()
+	defer watchClose(serverConn, cancel)()
+	var clientErr, backendErr, admissionErr error
+	ready := make(chan struct{})
+	var pending *pendingConn
+	if srv.IdentityPublisher != nil {
+		pending = &pendingConn{Conn: serverConn}
+	}
+
 	var g sync.WaitGroup
 	g.Add(2)
 	go func() {
 		defer g.Done()
 		start := time.Now()
 		clientErr = conn.StartGameContext(ctx, gameData)
+		if clientErr != nil {
+			cancel()
+		} else {
+			close(ready)
+		}
 		recordSpawnTiming(timings, joinClientSpawn, start, clientErr, gb.conf.Log, "start game failed")
 	}()
 	go func() {
@@ -328,18 +347,41 @@ func (gb *GoBDS) startGame(conn, serverConn session.Conn, srv *Server, ctx conte
 		start := time.Now()
 		backendErr = serverConn.DoSpawnContext(ctx)
 		recordSpawnTiming(timings, joinBackendSpawn, start, backendErr, gb.conf.Log, "spawn failed")
+		if backendErr != nil {
+			cancel()
+			return
+		}
+		if pending != nil {
+			admissionErr = pending.admit(ctx, srv.IdentityPublisher, conn.IdentityData(), ready)
+			if admissionErr != nil {
+				cancel()
+			}
+		}
 	}()
 	g.Wait()
 
+	if admissionErr != nil || ctx.Err() != nil && clientErr == nil && backendErr == nil {
+		reason := entryFailure(serverConn, admissionErr)
+		_ = serverConn.Close()
+		if clientErr != nil && errors.Is(admissionErr, context.Canceled) {
+			return nil, joinClientSpawnFailed, reason
+		}
+		srv.Log.Warn("managed admission did not complete")
+		return nil, joinBackendSpawnFailed, reason
+	}
 	if outcome := joinSpawnOutcome(clientErr, backendErr); outcome != joinSucceeded {
 		_ = serverConn.Close()
 		return nil, outcome, fmt.Errorf("failed to start game")
 	}
+	if pending != nil {
+		serverConn = pending
+	}
 	go srv.WriteItemRegistry(serverConn.GameData().Items)
 
 	s := session.Config{
-		Client: conn,
-		Server: serverConn,
+		IdentityPublisher: srv.IdentityPublisher,
+		Client:            conn,
+		Server:            serverConn,
 
 		AFKTimer:             gb.conf.AFKTimer,
 		DisablePingIndicator: gb.conf.DisablePingIndicator,
@@ -360,7 +402,6 @@ func (gb *GoBDS) startGame(conn, serverConn session.Conn, srv *Server, ctx conte
 		Log:                gb.conf.Log,
 	}.New()
 
-	s.ForwardXUID(gb.conf.EncryptionKey)
 	return s, joinSucceeded, nil
 }
 

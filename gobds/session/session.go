@@ -19,17 +19,18 @@ import (
 	"github.com/sandertv/gophertunnel/minecraft/protocol/packet"
 	"github.com/smell-of-curry/gobds/gobds/claim"
 	"github.com/smell-of-curry/gobds/gobds/entity"
+	"github.com/smell-of-curry/gobds/gobds/identity"
 	"github.com/smell-of-curry/gobds/gobds/infra"
-	"github.com/smell-of-curry/gobds/gobds/util"
 	"github.com/smell-of-curry/gobds/gobds/util/area"
 	"github.com/smell-of-curry/gobds/gobds/util/translator"
 )
 
 // Session ...
 type Session struct {
-	client   Conn
-	server   Conn
-	handlers map[uint32]packetHandler
+	identityPublisher *identity.Publisher
+	client            Conn
+	server            Conn
+	handlers          map[uint32]packetHandler
 
 	entityFactory *entity.Factory
 	claimFactory  *claim.Factory
@@ -364,25 +365,6 @@ func (s *Session) wait(ctx context.Context) {
 	}()
 }
 
-// ForwardXUID ...
-func (s *Session) ForwardXUID(encryptionKey string) {
-	name, xuid := s.IdentityData().DisplayName, s.IdentityData().XUID
-	message := "XUID=" + xuid + " | NAME=" + name
-
-	encryptedMessage, err := util.EncryptMessage(message, encryptionKey)
-	if err != nil {
-		s.log.Error("error encrypting message", "error", err)
-		return
-	}
-	s.WriteToServer(&packet.Text{
-		TextType:         packet.TextTypeChat,
-		NeedsTranslation: false,
-		SourceName:       s.ClientData().ThirdPartyName,
-		Message:          "[PROXY_XUID] " + encryptedMessage,
-		XUID:             xuid,
-	})
-}
-
 // Message ...
 func (s *Session) Message(message string) {
 	_ = s.client.WritePacket(&packet.Text{
@@ -487,6 +469,7 @@ func (s *Session) registerHandlers() {
 		packet.IDSetActorData:         &SetActorDataHandler{},
 		packet.IDSetPlayerGameType:    &SetPlayerGameTypeHandler{},
 		packet.IDSubChunk:             &SubChunkHandler{},
+		packet.IDScriptMessage:        &ScriptMessageHandler{},
 		packet.IDText:                 &TextHandler{},
 		packet.IDUpdateAbilities:      &UpdateAbilitiesHandler{},
 		packet.IDUpdatePlayerGameType: &UpdatePlayerGameTypeHandler{},

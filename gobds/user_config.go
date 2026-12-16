@@ -109,9 +109,6 @@ type UserConfig struct {
 	DuplicateXUID     struct {
 		Enabled bool
 	}
-	Encryption struct {
-		Key string
-	}
 }
 
 // PackConfig is one Resources.Packs entry. Exactly one of URL or Path is set.
@@ -545,7 +542,6 @@ func DefaultConfig() UserConfig {
 	c.TrafficProtection = session.DefaultTrafficConfig()
 	c.DuplicateXUID.Enabled = false
 
-	c.Encryption.Key = defaultKey
 	return c
 }
 
