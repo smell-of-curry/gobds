@@ -1,6 +1,7 @@
 package gobds
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"io"
@@ -224,7 +225,11 @@ func TestGameActivityTracksAnActualProxySession(t *testing.T) {
 
 func testGameActivityProxySession(t *testing.T, transport, mode string) {
 	t.Helper()
-	ctx, cancel := context.WithTimeout(t.Context(), 12*time.Second)
+	budget := 12 * time.Second
+	if mode == "slow-mobile" {
+		budget = 35 * time.Second
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), budget)
 	defer cancel()
 	log := slog.New(slog.NewTextHandler(io.Discard, nil))
 	offline := minecraft.ListenConfig{AuthenticationDisabled: true, ErrorLog: log}
@@ -265,7 +270,11 @@ func testGameActivityProxySession(t *testing.T, transport, mode string) {
 	dialUpstream := userCfg.dialerFunc(backend.Addr().String(), "raknet", log)
 	srv := &Server{Name: "GOLD", Log: log, LocalAddress: "127.0.0.1:0", DialerFunc: func(id login.IdentityData, client login.ClientData, ctx context.Context) (session.Conn, error) {
 		id.XUID = ""
-		return dialUpstream(id, client, ctx)
+		upstream, err := dialUpstream(id, client, ctx)
+		if err == nil && mode == "slow-mobile" {
+			return &recordedIngress{Conn: upstream, moves: managed.moves}, nil
+		}
+		return upstream, err
 	}}
 	srv.joins.startedAt = time.Now()
 	joinTransport := joinRakNet
@@ -278,9 +287,28 @@ func testGameActivityProxySession(t *testing.T, transport, mode string) {
 		ClientData: login.ClientData{LanguageCode: "es_MX",
 			MemoryTier: 4, DeviceOS: protocol.DeviceAndroid},
 	}
+	replayed := make(chan struct{}, 1)
 	if managed != nil {
 		srv.IdentityPublisher = managed.publisher
 		dialer.PacketFunc = managed.pauseClient(ctx)
+		if mode == "slow-mobile" {
+			// The simulated mobile client does not process the buffered prefix
+			// until its tail reaches the transport.
+			inner := dialer.PacketFunc
+			dialer.PacketFunc = func(h packet.Header, p []byte, src, dst net.Addr) {
+				inner(h, p, src, dst)
+				if h.PacketID == packet.IDText {
+					var text packet.Text
+					text.Marshal(protocol.NewReader(bytes.NewBuffer(p), 0, false))
+					if text.Message == "second" {
+						select {
+						case replayed <- struct{}{}:
+						default:
+						}
+					}
+				}
+			}
+		}
 	}
 	var direct Listener
 	var dialClient func() (*minecraft.Conn, error)
@@ -371,8 +399,21 @@ func testGameActivityProxySession(t *testing.T, transport, mode string) {
 		t.Fatalf("client received voxel registry %+v, want %+v", got, voxelShapes)
 	}
 
+	if mode == "slow-mobile" {
+		select {
+		case <-replayed:
+		case <-ctx.Done():
+			t.Fatal("missing tail of delayed admission")
+		}
+	}
 	if managed != nil {
-		_ = client.SetReadDeadline(time.Now().Add(3 * time.Second))
+		readTimeout := 3 * time.Second
+		if mode == "slow-mobile" {
+			readTimeout = budget
+		}
+		_ = client.SetReadDeadline(time.Now().Add(readTimeout))
+		count := 0
+		seen := make([]bool, pendingMoves+1)
 		for _, want := range []string{"first", "second"} {
 			for {
 				pk, e := client.ReadPacket()
@@ -382,7 +423,22 @@ func testGameActivityProxySession(t *testing.T, transport, mode string) {
 				if _, ok := pk.(*packet.ScriptMessage); ok {
 					t.Fatal("identity signal escaped to client")
 				}
+				if move, ok := pk.(*packet.MoveActorAbsolute); ok && mode == "slow-mobile" {
+					count++
+					select {
+					case original := <-managed.moves:
+						if want != "second" || move.EntityRuntimeID != original || original == 0 || original > pendingMoves || seen[original] {
+							t.Fatalf("move %d: received %d, ingress %d", count, move.EntityRuntimeID, original)
+						}
+						seen[original] = true
+					case <-ctx.Done():
+						t.Fatal("client received a movement packet absent from proxy input")
+					}
+				}
 				if msg, ok := pk.(*packet.Text); ok {
+					if mode == "slow-mobile" && want == "second" && count != pendingMoves {
+						t.Fatalf("received %d of %d queued moves", count, pendingMoves)
+					}
 					if msg.Message != want {
 						t.Fatalf("out of order: %q", msg.Message)
 					}

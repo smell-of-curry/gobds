@@ -258,3 +258,18 @@ same session. The addon checks moderation and account data before returning
 spawn alone starts gameplay accounting. A closed backend or failed admission
 ends the join before a game session is recorded. Unrelated backend packets
 retain their order and pass through normal packet handlers after admission.
+
+Pending admission queues are local to each connection. A moving crowd can
+send many tiny actor updates while a mobile client initializes. Keep up to
+32,768 ordinary packets and 131,072 packets in total. Only fixed-size
+MoveActorDelta and MoveActorAbsolute qualify for the extra slots. Each one
+charges another 128 bytes against the 48 MiB packet-body budget for its
+retained object and queue slot. These are accounting limits. Actual process
+heap usage also includes ordinary decoded objects and the transport. Replay uses the original decoded packets in order
+and flushes the client between 512-packet pages.
+
+When a boundary is reached, the connection still fails closed. A managed
+backlog warning identifies the limit and gives the packet IDs contributing
+the most attempted packets and body bytes. Counts include the rejected
+attempt unless named held. No payloads or identities are stored in these
+diagnostics.

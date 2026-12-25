@@ -376,6 +376,9 @@ func (gb *GoBDS) startGame(conn, serverConn session.Conn, srv *Server, ctx conte
 		if pending != nil {
 			reason = entryFailure(serverConn, admissionErr)
 			outcome = pending.failure(context.Cause(ctx), backendErr == nil)
+			if outcome == joinManagedBacklogFull {
+				pending.logBacklog(srv.Log)
+			}
 			srv.Log.Warn("managed admission did not complete", "outcome", joinOutcomeNames[outcome],
 				"elapsed_ms", time.Since(startupAt).Milliseconds(), "backend_spawned", backendErr == nil,
 				"client_ready", clientErr == nil, "identity_verified", pending.verified)
@@ -386,6 +389,10 @@ func (gb *GoBDS) startGame(conn, serverConn session.Conn, srv *Server, ctx conte
 		return nil, outcome, reason
 	}
 	if pending != nil {
+		pending.counts = nil
+		if client, ok := conn.(interface{ Flush() error }); ok {
+			pending.flush = client.Flush
+		}
 		serverConn = pending
 	}
 	go srv.WriteItemRegistry(serverConn.GameData().Items)

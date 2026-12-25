@@ -14,15 +14,39 @@ import (
 	"github.com/sandertv/gophertunnel/minecraft"
 	"github.com/sandertv/gophertunnel/minecraft/protocol/packet"
 	"github.com/smell-of-curry/gobds/gobds/identity"
+	"github.com/smell-of-curry/gobds/gobds/session"
 )
 
 func TestNetherNetAdmission(t *testing.T) {
-	for _, mode := range []string{"managed", "denied", "aborted"} {
+	for _, mode := range []string{"managed", "denied", "aborted", "slow-mobile"} {
 		t.Run(mode, func(t *testing.T) { testGameActivityProxySession(t, "nethernet", mode) })
 	}
 }
 
+const pendingMoves = 40_960
+
+// recordedIngress captures the order returned by the native connection,
+// before any proxy buffering, without replacing the transport or decoder.
+type recordedIngress struct {
+	session.Conn
+	moves chan uint64
+}
+
+func (c *recordedIngress) Context() context.Context { return c.Conn.(connectionContext).Context() }
+func (c *recordedIngress) ReadPacket() (packet.Packet, error) {
+	pk, err := c.Conn.ReadPacket()
+	if m, ok := pk.(*packet.MoveActorAbsolute); ok {
+		select {
+		case c.moves <- m.EntityRuntimeID:
+		default:
+			return nil, errors.New("too many movements at ingress")
+		}
+	}
+	return pk, err
+}
+
 type managedFixture struct {
+	moves     chan uint64
 	mode      string
 	release   chan struct{}
 	asserted  chan string
@@ -36,6 +60,9 @@ func newManagedFixture(t *testing.T, mode string) *managedFixture {
 		return nil
 	}
 	f := &managedFixture{mode: mode, release: make(chan struct{}), asserted: make(chan string, 4)}
+	if mode == "slow-mobile" {
+		f.moves = make(chan uint64, pendingMoves)
+	}
 	f.challenge = identity.Challenge{Version: 1, Instance: "GOLD", BootID: "boot", SessionID: "session", EntityID: "-123", Name: "Telemetry", Nonce: strings.Repeat("a", 64), ExpiresAt: time.Now().Add(15 * time.Second).UnixMilli()}
 	f.ack, _ = json.Marshal(map[string]string{"nonce": f.challenge.Nonce, "sessionId": f.challenge.SessionID})
 	svc := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -121,6 +148,21 @@ func (f *managedFixture) script(ctx context.Context, b *minecraft.Conn, a *gameA
 	}
 	if err := send(&packet.ScriptMessage{Identifier: identity.VerifiedID, Data: f.ack}); err != nil {
 		return err
+	}
+	if f.mode == "slow-mobile" {
+		// Delay the actual Android client's StartGame response until the server
+		// has sent more than the old object queue's limit. No wall-clock sleep
+		// is needed to reproduce the startup pressure.
+		for i := range pendingMoves {
+			if err := b.WritePacket(&packet.MoveActorAbsolute{EntityRuntimeID: uint64(i + 1)}); err != nil {
+				return err
+			}
+			if (i+1)%256 == 0 {
+				if err := b.Flush(); err != nil {
+					return err
+				}
+			}
+		}
 	}
 	select {
 	case <-f.asserted:
