@@ -3,6 +3,7 @@ package gobds
 import (
 	"context"
 	"errors"
+	"log/slog"
 	"strconv"
 	"time"
 
@@ -28,17 +29,40 @@ func (c joinCause) Error() string { return joinOutcomeNames[c] }
 // receive the entire non-identity prefix, in order, only after admission.
 type pendingConn struct {
 	session.Conn
-	prefix []packet.Packet
-	size   byteCount
+	prefix    [][]packet.Packet
+	counts    map[uint32]frameCount
+	size      byteCount
+	held      int
+	moves     int
+	limit     string
+	flush     func() error
+	flushNext bool
+	drainErr  error
 
 	// verified is written by the upstream reader and read after it exits.
 	verified bool
+}
+
+type frameCount struct {
+	packets int
+	bytes   byteCount
 }
 
 type byteCount int
 
 func (b *byteCount) Write(p []byte) (int, error) { *b += byteCount(len(p)); return len(p), nil }
 func (b *byteCount) WriteByte(byte) error        { *b++; return nil }
+
+const (
+	// Keep the original allowance for arbitrary packet graphs. Actor motion
+	// packets have only fixed-size fields, so permit a longer burst of these
+	// while charging the retained Go object as well as its measured wire size.
+	maxOrdinaryPrefix = 32768
+	maxTotalPrefix    = 4 * maxOrdinaryPrefix
+	maxPrefixBytes    = 48 << 20
+	moveStorage       = 128
+	prefixPage        = 512
+)
 
 func (c *pendingConn) hold(pk packet.Packet) (err error) {
 	// Count wire bytes without retaining a second copy. Bound the packet count
@@ -48,25 +72,93 @@ func (c *pendingConn) hold(pk packet.Packet) (err error) {
 			err = errors.New("invalid packet during admission")
 		}
 	}()
+	before := c.size
 	pk.Marshal(protocol.NewWriter(&c.size, 0))
-	if c.size > 48<<20 || len(c.prefix) >= 32768 {
+	c.count(pk.ID(), c.size-before)
+	moves := c.moves
+	switch pk.(type) {
+	case *packet.MoveActorDelta, *packet.MoveActorAbsolute:
+		moves++
+	}
+	switch {
+	case c.size > maxPrefixBytes:
+		c.limit = "wire_bytes"
+	case int(c.size)+moves*moveStorage > maxPrefixBytes:
+		c.limit = "move_storage"
+	case c.held >= maxTotalPrefix:
+		c.limit = "total_packets"
+	case c.held+1-moves > maxOrdinaryPrefix:
+		c.limit = "ordinary_packets"
+	}
+	if c.limit != "" {
 		return errBacklogFull
 	}
-	c.prefix = append(c.prefix, pk)
+	if len(c.prefix) == 0 || len(c.prefix[len(c.prefix)-1]) == prefixPage {
+		c.prefix = append(c.prefix, make([]packet.Packet, 0, prefixPage))
+	}
+	end := len(c.prefix) - 1
+	c.prefix[end] = append(c.prefix[end], pk)
+	c.moves = moves
+	c.held++
 	return nil
 }
 
+// Each page is replayed through the normal session handlers. Flush between
+// pages so a large admission cannot create one oversized client batch.
 func (c *pendingConn) ReadPacket() (packet.Packet, error) {
+	if c.drainErr != nil {
+		return nil, c.drainErr
+	}
+	if c.flushNext {
+		c.flushNext = false
+		if err := c.flush(); err != nil {
+			// Do not retain or resume a partial replay after this client failed.
+			c.prefix, c.flush, c.counts = nil, nil, nil
+			c.drainErr = err
+			return nil, err
+		}
+	}
 	if len(c.prefix) == 0 {
+		c.flush = nil
 		return c.Conn.ReadPacket()
 	}
-	pk := c.prefix[0]
-	c.prefix[0] = nil
-	c.prefix = c.prefix[1:]
-	if len(c.prefix) == 0 {
-		c.prefix = nil
+	pk := c.prefix[0][0]
+	c.prefix[0][0] = nil
+	c.prefix[0] = c.prefix[0][1:]
+	if len(c.prefix[0]) == 0 {
+		c.prefix[0] = nil
+		c.prefix = c.prefix[1:]
+		c.flushNext = c.flush != nil
 	}
 	return pk, nil
+}
+
+// count gathers a bounded histogram of attempted packet sizes and IDs.
+// The protocol header limits packet IDs to ten bits.
+func (c *pendingConn) count(id uint32, n byteCount) {
+	if c.counts == nil {
+		c.counts = make(map[uint32]frameCount)
+	}
+	v := c.counts[id]
+	v.packets++
+	v.bytes += n
+	c.counts[id] = v
+}
+
+// Report only aggregate sizes and packet IDs, never payloads or identities.
+func (c *pendingConn) logBacklog(log *slog.Logger) {
+	var byCount, byBytes uint32
+	for id, v := range c.counts {
+		if v.packets > c.counts[byCount].packets {
+			byCount = id
+		}
+		if v.bytes > c.counts[byBytes].bytes {
+			byBytes = id
+		}
+	}
+	log.Warn("managed backlog full", "limit", c.limit, "held_packets", c.held,
+		"attempted_body_bytes", int(c.size), "held_moves", c.moves, "top_count_id", byCount,
+		"top_count", c.counts[byCount].packets, "top_bytes_id", byBytes, "top_bytes", int(c.counts[byBytes].bytes))
 }
 
 // Read from BDS even while the client is applying content. Do not run the
