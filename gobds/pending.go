@@ -34,6 +34,7 @@ type pendingConn struct {
 	size      byteCount
 	held      int
 	moves     int
+	extra     int
 	limit     string
 	flush     func() error
 	flushNext bool
@@ -54,11 +55,11 @@ func (b *byteCount) Write(p []byte) (int, error) { *b += byteCount(len(p)); retu
 func (b *byteCount) WriteByte(byte) error        { *b++; return nil }
 
 const (
-	// Keep the original allowance for arbitrary packet graphs. Actor motion
-	// packets have only fixed-size fields, so permit a longer burst of these
-	// while charging the retained Go object as well as its measured wire size.
-	maxOrdinaryPrefix = 32768
-	maxTotalPrefix    = 4 * maxOrdinaryPrefix
+	// Keep the old fast path for ordinary prefixes. Beyond that, charge
+	// decoded storage as well as wire bytes. Motion packets still use their
+	// fixed-size charge from the first packet onwards.
+	ordinaryAllowance = 32768
+	maxTotalPrefix    = 4 * ordinaryAllowance
 	maxPrefixBytes    = 48 << 20
 	moveStorage       = 128
 	prefixPage        = 512
@@ -75,10 +76,14 @@ func (c *pendingConn) hold(pk packet.Packet) (err error) {
 	before := c.size
 	pk.Marshal(protocol.NewWriter(&c.size, 0))
 	c.count(pk.ID(), c.size-before)
-	moves := c.moves
+	moves, extra := c.moves, c.extra
 	switch pk.(type) {
 	case *packet.MoveActorDelta, *packet.MoveActorAbsolute:
 		moves++
+	default:
+		if c.held-c.moves >= ordinaryAllowance {
+			extra += decodedStorage(pk)
+		}
 	}
 	switch {
 	case c.size > maxPrefixBytes:
@@ -87,8 +92,8 @@ func (c *pendingConn) hold(pk packet.Packet) (err error) {
 		c.limit = "move_storage"
 	case c.held >= maxTotalPrefix:
 		c.limit = "total_packets"
-	case c.held+1-moves > maxOrdinaryPrefix:
-		c.limit = "ordinary_packets"
+	case int(c.size)+moves*moveStorage+extra > maxPrefixBytes:
+		c.limit = "decoded_storage"
 	}
 	if c.limit != "" {
 		return errBacklogFull
@@ -98,7 +103,7 @@ func (c *pendingConn) hold(pk packet.Packet) (err error) {
 	}
 	end := len(c.prefix) - 1
 	c.prefix[end] = append(c.prefix[end], pk)
-	c.moves = moves
+	c.moves, c.extra = moves, extra
 	c.held++
 	return nil
 }
@@ -145,6 +150,15 @@ func (c *pendingConn) count(id uint32, n byteCount) {
 	c.counts[id] = v
 }
 
+// The client and backend completed admission. The prefix is still pending
+// replay. Emit one aggregate record only for joins using the extra allowance.
+func (c *pendingConn) logExtendedAdmission(log *slog.Logger) {
+	if c.extra > 0 {
+		log.Info("managed extended prefix admitted", "held_packets", c.held, "held_moves", c.moves,
+			"held_extra_storage", c.extra, "attempted_body_bytes", int(c.size))
+	}
+}
+
 // Report only aggregate sizes and packet IDs, never payloads or identities.
 func (c *pendingConn) logBacklog(log *slog.Logger) {
 	var byCount, byBytes uint32
@@ -156,7 +170,7 @@ func (c *pendingConn) logBacklog(log *slog.Logger) {
 			byBytes = id
 		}
 	}
-	log.Warn("managed backlog full", "limit", c.limit, "held_packets", c.held,
+	log.Warn("managed backlog full", "limit", c.limit, "held_packets", c.held, "held_extra_storage", c.extra,
 		"attempted_body_bytes", int(c.size), "held_moves", c.moves, "top_count_id", byCount,
 		"top_count", c.counts[byCount].packets, "top_bytes_id", byBytes, "top_bytes", int(c.counts[byBytes].bytes))
 }

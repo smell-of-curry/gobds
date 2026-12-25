@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"image/color"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -12,6 +13,7 @@ import (
 	"time"
 
 	"github.com/sandertv/gophertunnel/minecraft"
+	"github.com/sandertv/gophertunnel/minecraft/protocol"
 	"github.com/sandertv/gophertunnel/minecraft/protocol/packet"
 	"github.com/smell-of-curry/gobds/gobds/identity"
 	"github.com/smell-of-curry/gobds/gobds/session"
@@ -24,29 +26,44 @@ func TestNetherNetAdmission(t *testing.T) {
 }
 
 const pendingMoves = 40_960
+const replayTailTime = 1_234_567
+
+// Alternate tiny actor updates with distinct partial updates of one map.
+// Losing or merging one such update would leave stale pixels on the client.
+func ordinaryEvent(i int) packet.Packet {
+	if i%5 != 0 {
+		return &packet.SetActorMotion{EntityRuntimeID: 1, Tick: uint64(i + 1)}
+	}
+	return &packet.ClientBoundMapItemData{
+		MapID: 1, Width: protocol.Option(int32(1)), Height: protocol.Option(int32(1)),
+		XOffset: protocol.Option(int32(i % 128)), YOffset: protocol.Option(int32(i / 128 % 128)),
+		Pixels: protocol.Option([]color.RGBA{{R: byte(i), G: byte(i >> 8), A: 255}}),
+	}
+}
 
 // recordedIngress captures the order returned by the native connection,
 // before any proxy buffering, without replacing the transport or decoder.
 type recordedIngress struct {
 	session.Conn
-	moves chan uint64
+	events chan packet.Packet
 }
 
 func (c *recordedIngress) Context() context.Context { return c.Conn.(connectionContext).Context() }
 func (c *recordedIngress) ReadPacket() (packet.Packet, error) {
 	pk, err := c.Conn.ReadPacket()
-	if m, ok := pk.(*packet.MoveActorAbsolute); ok {
+	switch pk.(type) {
+	case *packet.MoveActorAbsolute, *packet.ClientBoundMapItemData, *packet.SetActorMotion:
 		select {
-		case c.moves <- m.EntityRuntimeID:
+		case c.events <- pk:
 		default:
-			return nil, errors.New("too many movements at ingress")
+			return nil, errors.New("too many events at ingress")
 		}
 	}
 	return pk, err
 }
 
 type managedFixture struct {
-	moves     chan uint64
+	events    chan packet.Packet
 	mode      string
 	release   chan struct{}
 	asserted  chan string
@@ -61,7 +78,7 @@ func newManagedFixture(t *testing.T, mode string) *managedFixture {
 	}
 	f := &managedFixture{mode: mode, release: make(chan struct{}), asserted: make(chan string, 4)}
 	if mode == "slow-mobile" {
-		f.moves = make(chan uint64, pendingMoves)
+		f.events = make(chan packet.Packet, 2*pendingMoves)
 	}
 	f.challenge = identity.Challenge{Version: 1, Instance: "GOLD", BootID: "boot", SessionID: "session", EntityID: "-123", Name: "Telemetry", Nonce: strings.Repeat("a", 64), ExpiresAt: time.Now().Add(15 * time.Second).UnixMilli()}
 	f.ack, _ = json.Marshal(map[string]string{"nonce": f.challenge.Nonce, "sessionId": f.challenge.SessionID})
@@ -157,6 +174,9 @@ func (f *managedFixture) script(ctx context.Context, b *minecraft.Conn, a *gameA
 			if err := b.WritePacket(&packet.MoveActorAbsolute{EntityRuntimeID: uint64(i + 1)}); err != nil {
 				return err
 			}
+			if err := b.WritePacket(ordinaryEvent(i)); err != nil {
+				return err
+			}
 			if (i+1)%256 == 0 {
 				if err := b.Flush(); err != nil {
 					return err
@@ -180,6 +200,11 @@ func (f *managedFixture) script(ctx context.Context, b *minecraft.Conn, a *gameA
 		return b.Close()
 	}
 	if err := send(&packet.Text{TextType: packet.TextTypeRaw, Message: "second"}); err != nil {
+		return err
+	}
+	// A final marker lets the simulated client finish receiving both text
+	// packets before it consumes the dialer's deferred queue.
+	if err := send(&packet.SetTime{Time: replayTailTime}); err != nil {
 		return err
 	}
 	if err := send(&packet.ScriptMessage{Identifier: identity.AdmittedID, Data: stale}); err != nil {

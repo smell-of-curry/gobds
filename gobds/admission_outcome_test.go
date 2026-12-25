@@ -83,6 +83,7 @@ func TestStartupOutcomeFollowsFirstCause(t *testing.T) {
 		{name: "upstream closed after ready", want: joinManagedAdmissionFailed, verify: true, dropOnReady: true},
 		{name: "no challenge", want: joinManagedTimeout, timeout: 100 * time.Millisecond},
 		{name: "backlog", want: joinManagedBacklogFull, arrange: func(_, u *admissionConn) {
+			u.in = make(chan packet.Packet, maxTotalPrefix+1)
 			for range cap(u.in) {
 				u.in <- &packet.Text{TextType: packet.TextTypeRaw, Message: "packet"}
 			}
@@ -93,7 +94,7 @@ func TestStartupOutcomeFollowsFirstCause(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			conn := func() *admissionConn {
 				ctx, drop := context.WithCancel(t.Context())
-				return &admissionConn{ctx: ctx, drop: drop, in: make(chan packet.Packet, 32769), start: untilCancelled}
+				return &admissionConn{ctx: ctx, drop: drop, in: make(chan packet.Packet, 2), start: untilCancelled}
 			}
 			client, upstream := conn(), conn()
 			if tt.arrange != nil {
