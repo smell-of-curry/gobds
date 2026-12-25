@@ -272,7 +272,7 @@ func testGameActivityProxySession(t *testing.T, transport, mode string) {
 		id.XUID = ""
 		upstream, err := dialUpstream(id, client, ctx)
 		if err == nil && mode == "slow-mobile" {
-			return &recordedIngress{Conn: upstream, moves: managed.moves}, nil
+			return &recordedIngress{Conn: upstream, events: managed.events}, nil
 		}
 		return upstream, err
 	}}
@@ -423,21 +423,31 @@ func testGameActivityProxySession(t *testing.T, transport, mode string) {
 				if _, ok := pk.(*packet.ScriptMessage); ok {
 					t.Fatal("identity signal escaped to client")
 				}
-				if move, ok := pk.(*packet.MoveActorAbsolute); ok && mode == "slow-mobile" {
+				switch event := pk.(type) {
+				case *packet.MoveActorAbsolute, *packet.ClientBoundMapItemData, *packet.SetActorMotion:
+					if mode != "slow-mobile" {
+						continue
+					}
 					count++
 					select {
-					case original := <-managed.moves:
-						if want != "second" || move.EntityRuntimeID != original || original == 0 || original > pendingMoves || seen[original] {
-							t.Fatalf("move %d: received %d, ingress %d", count, move.EntityRuntimeID, original)
+					case original := <-managed.events:
+						if want != "second" || !reflect.DeepEqual(pk, original) {
+							t.Fatalf("event %d: received %v, ingress %v", count, pk, original)
 						}
-						seen[original] = true
 					case <-ctx.Done():
-						t.Fatal("client received a movement packet absent from proxy input")
+						t.Fatal("client received a packet absent from proxy input")
+					}
+					if move, ok := event.(*packet.MoveActorAbsolute); ok {
+						id := move.EntityRuntimeID
+						if id == 0 || id > pendingMoves || seen[id] {
+							t.Fatalf("unexpected move %d", id)
+						}
+						seen[id] = true
 					}
 				}
 				if msg, ok := pk.(*packet.Text); ok {
-					if mode == "slow-mobile" && want == "second" && count != pendingMoves {
-						t.Fatalf("received %d of %d queued moves", count, pendingMoves)
+					if mode == "slow-mobile" && want == "second" && count != 2*pendingMoves {
+						t.Fatalf("received %d of %d queued events", count, 2*pendingMoves)
 					}
 					if msg.Message != want {
 						t.Fatalf("out of order: %q", msg.Message)

@@ -3,6 +3,7 @@ package gobds
 import (
 	"bytes"
 	"errors"
+	"image/color"
 	"log/slog"
 	"strings"
 	"testing"
@@ -75,10 +76,10 @@ func TestAdmissionMoveBudget(t *testing.T) {
 	}
 }
 
-func TestAdmissionOrdinaryCapAndAggregateDiagnostics(t *testing.T) {
+func TestAdmissionOrdinaryStorageAndAggregateDiagnostics(t *testing.T) {
 	q := &pendingConn{}
 	msg := &packet.Text{TextType: packet.TextTypeRaw, Message: "unlogged-payload"}
-	for range maxOrdinaryPrefix {
+	for range ordinaryAllowance {
 		if err := q.hold(msg); err != nil {
 			t.Fatal(err)
 		}
@@ -86,12 +87,19 @@ func TestAdmissionOrdinaryCapAndAggregateDiagnostics(t *testing.T) {
 	if err := q.hold(&packet.MoveActorAbsolute{}); err != nil {
 		t.Fatal(err)
 	}
-	if err := q.hold(msg); !errors.Is(err, errBacklogFull) || q.limit != "ordinary_packets" || q.held != maxOrdinaryPrefix+1 {
-		t.Fatalf("missing ordinary cap: %v", err)
+	if q.extra != 0 {
+		t.Fatal("charged ordinary packets before crossing the original allowance")
+	}
+	if err := q.hold(msg); err != nil || q.extra == 0 {
+		t.Fatalf("did not extend the ordinary prefix: %v", err)
+	}
+	q.size = maxPrefixBytes - moveStorage - byteCount(q.extra)
+	if err := q.hold(msg); !errors.Is(err, errBacklogFull) || q.limit != "decoded_storage" || q.held != ordinaryAllowance+2 {
+		t.Fatalf("missing decoded storage cap: %v", err)
 	}
 	var b bytes.Buffer
 	q.logBacklog(slog.New(slog.NewJSONHandler(&b, nil)))
-	if strings.Contains(b.String(), msg.Message) || !strings.Contains(b.String(), `"limit":"ordinary_packets"`) || !strings.Contains(b.String(), `"top_count":32769`) {
+	if strings.Contains(b.String(), msg.Message) || !strings.Contains(b.String(), `"limit":"decoded_storage"`) || !strings.Contains(b.String(), `"top_count":32770`) {
 		t.Fatalf("unsafe or incomplete backlog log: %s", b.String())
 	}
 }
@@ -116,6 +124,66 @@ func TestAdmissionReplayFlushFailure(t *testing.T) {
 		}
 		if q.prefix != nil || q.counts != nil || q.flush != nil {
 			t.Fatal("failed replay retained queue or connection callback")
+		}
+	}
+}
+
+func TestAdmissionDecodedStorage(t *testing.T) {
+	emptyMap := decodedStorage(&packet.ClientBoundMapItemData{})
+	without := &packet.ClientBoundMapItemData{Pixels: protocol.Option([]color.RGBA(nil))}
+	if got := decodedStorage(without); got != emptyMap {
+		t.Fatalf("nil optional payload cost %d, want %d", got, emptyMap)
+	}
+	// Spare capacity still pins the array. Check references within an
+	// optional struct slice and within a dynamic metadata map as well.
+	with := &packet.ClientBoundMapItemData{
+		Pixels:      protocol.Option(make([]color.RGBA, 1, 16384)),
+		Decorations: protocol.Option([]protocol.MapDecoration{{Label: strings.Repeat("a", 32768)}}),
+	}
+	if decodedStorage(with)-emptyMap < 4*16384+32768 {
+		t.Fatal("undercharged map capacity or decoration string")
+	}
+	list := &packet.PlayerList{Entries: []protocol.PlayerListEntry{{Skin: protocol.Skin{
+		SkinImageWidth: 128, SkinImageHeight: 128, SkinData: make([]byte, 128*128*4),
+	}}}}
+	if decodedStorage(list) < 128*128*4 {
+		t.Fatal("undercharged skin in player list")
+	}
+	meta := &packet.SetActorData{EntityMetadata: protocol.EntityMetadata{1: strings.Repeat("a", 8192)}}
+	if decodedStorage(meta) < 8192 {
+		t.Fatal("undercharged nested metadata")
+	}
+
+	var deep any = 1
+	for range 70 {
+		deep = []any{deep}
+	}
+	if decodedStorage(&packet.SetActorData{EntityMetadata: protocol.EntityMetadata{1: deep}}) <= maxPrefixBytes {
+		t.Fatal("accepted unbounded metadata recursion")
+	}
+
+	// The first packet beyond the fast path has a tiny body but retains a
+	// large decoded array. Deny it without changing the accepted prefix.
+	q := &pendingConn{held: ordinaryAllowance, size: maxPrefixBytes - 4096}
+	if err := q.hold(&packet.ClientBoundMapItemData{Pixels: with.Pixels}); !errors.Is(err, errBacklogFull) || q.limit != "decoded_storage" || q.extra != 0 || q.held != ordinaryAllowance {
+		t.Fatalf("missing retained memory limit: %v, %s", err, q.limit)
+	}
+}
+
+func TestAdmissionOrdinaryTotalLimit(t *testing.T) {
+	var q pendingConn
+	for i := range maxTotalPrefix {
+		if err := q.hold(&packet.SetTime{Time: int32(i)}); err != nil {
+			t.Fatalf("packet %d: %v", i, err)
+		}
+	}
+	if err := q.hold(&packet.SetTime{}); !errors.Is(err, errBacklogFull) || q.limit != "total_packets" {
+		t.Fatalf("ordinary packets bypassed the total limit: %v, %s", err, q.limit)
+	}
+	for i := range maxTotalPrefix {
+		got, err := q.ReadPacket()
+		if err != nil || got.(*packet.SetTime).Time != int32(i) {
+			t.Fatalf("packet %d was dropped or reordered: %v", i, err)
 		}
 	}
 }
