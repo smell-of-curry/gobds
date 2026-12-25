@@ -209,7 +209,7 @@ func (gb *GoBDS) admit(conn session.Conn, srv *Server, ctx context.Context) (joi
 			return joinHubAuthDenied, errors.New(text.Colourf("<red>%s.</red>", errInvalidJoinPath.Error()))
 		}
 		if err != nil {
-			return joinHubAuthFailed, errors.New(err.Error())
+			return joinHubAuthFailed, errors.New("could not verify your Hub transfer. Please rejoin through the server hub")
 		}
 		if !response.Allowed {
 			return joinHubAuthDenied, errInvalidJoinPath
@@ -314,14 +314,18 @@ func (gb *GoBDS) startGame(conn, serverConn session.Conn, srv *Server, ctx conte
 	gameData.WorldSeed = 0
 	gameData.ClientSideGeneration = false
 
+	startupAt := time.Now()
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Minute)
 	defer cancel()
+	// The first cancellation cause owns the outcome; later sibling errors are echoes.
+	ctx, fail := context.WithCancelCause(ctx)
+	defer fail(nil)
 	// A cancelled client must not leave an upstream player or an identity read behind.
 	upstream := serverConn
 	stop := context.AfterFunc(ctx, func() { _ = upstream.Close() })
 	defer stop()
-	defer watchClose(conn, cancel)()
-	defer watchClose(serverConn, cancel)()
+	defer watchClose(conn, func() { fail(joinCause(joinManagedClientClosed)) })()
+	defer watchClose(serverConn, func() { fail(errUpstreamClosed) })()
 	var clientErr, backendErr, admissionErr error
 	ready := make(chan struct{})
 	var pending *pendingConn
@@ -336,7 +340,11 @@ func (gb *GoBDS) startGame(conn, serverConn session.Conn, srv *Server, ctx conte
 		start := time.Now()
 		clientErr = conn.StartGameContext(ctx, gameData)
 		if clientErr != nil {
-			cancel()
+			cause := joinClientSpawnFailed
+			if closed(conn) {
+				cause = joinManagedClientClosed
+			}
+			fail(joinCause(cause))
 		} else {
 			close(ready)
 		}
@@ -346,32 +354,36 @@ func (gb *GoBDS) startGame(conn, serverConn session.Conn, srv *Server, ctx conte
 		defer g.Done()
 		start := time.Now()
 		backendErr = serverConn.DoSpawnContext(ctx)
+		if backendErr != nil {
+			fail(backendErr)
+		}
 		recordSpawnTiming(timings, joinBackendSpawn, start, backendErr, gb.conf.Log, "spawn failed")
 		if backendErr != nil {
-			cancel()
 			return
 		}
 		if pending != nil {
-			admissionErr = pending.admit(ctx, srv.IdentityPublisher, conn.IdentityData(), ready)
+			admissionErr = pending.admit(ctx, fail, srv.IdentityPublisher, conn.IdentityData(), ready)
 			if admissionErr != nil {
-				cancel()
+				fail(admissionErr)
 			}
 		}
 	}()
 	g.Wait()
 
-	if admissionErr != nil || ctx.Err() != nil && clientErr == nil && backendErr == nil {
-		reason := entryFailure(serverConn, admissionErr)
-		_ = serverConn.Close()
-		if clientErr != nil && errors.Is(admissionErr, context.Canceled) {
-			return nil, joinClientSpawnFailed, reason
+	if ctx.Err() != nil {
+		reason := errors.New("failed to start game")
+		outcome := joinSpawnOutcome(clientErr, backendErr)
+		if pending != nil {
+			reason = entryFailure(serverConn, admissionErr)
+			outcome = pending.failure(context.Cause(ctx), backendErr == nil)
+			srv.Log.Warn("managed admission did not complete", "outcome", joinOutcomeNames[outcome],
+				"elapsed_ms", time.Since(startupAt).Milliseconds(), "backend_spawned", backendErr == nil,
+				"client_ready", clientErr == nil, "identity_verified", pending.verified)
+		} else if outcome == joinSucceeded {
+			outcome = joinBackendSpawnFailed
 		}
-		srv.Log.Warn("managed admission did not complete")
-		return nil, joinBackendSpawnFailed, reason
-	}
-	if outcome := joinSpawnOutcome(clientErr, backendErr); outcome != joinSucceeded {
 		_ = serverConn.Close()
-		return nil, outcome, fmt.Errorf("failed to start game")
+		return nil, outcome, reason
 	}
 	if pending != nil {
 		serverConn = pending

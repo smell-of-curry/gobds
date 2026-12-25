@@ -47,6 +47,12 @@ const (
 	joinClientSpawnFailed
 	joinBackendSpawnFailed
 	joinBothSpawnsFailed
+	joinManagedIdentityFailed
+	joinManagedReadyFailed
+	joinManagedAdmissionFailed
+	joinManagedClientClosed
+	joinManagedTimeout
+	joinManagedBacklogFull
 	joinOutcomeCount
 )
 
@@ -54,6 +60,8 @@ var joinOutcomeNames = [joinOutcomeCount]string{
 	"joined", "duplicate_xuid", "vpn_rejected", "hub_auth_denied", "hub_auth_failed",
 	"whitelist_rejected", "capacity_rejected", "backend_dial_failed", "backend_dial_timeout",
 	"client_spawn_failed", "backend_spawn_failed", "both_spawns_failed",
+	"managed_identity_failed", "managed_ready_failed", "managed_admission_failed",
+	"managed_client_closed", "managed_timeout", "managed_backlog_full",
 }
 
 type joinPhase uint8
