@@ -150,6 +150,15 @@ func (c *pendingConn) count(id uint32, n byteCount) {
 	c.counts[id] = v
 }
 
+// The client and backend completed admission. The prefix is still pending
+// replay. Emit one aggregate record only for joins using the extra allowance.
+func (c *pendingConn) logExtendedAdmission(log *slog.Logger) {
+	if c.extra > 0 {
+		log.Info("managed extended prefix admitted", "held_packets", c.held, "held_moves", c.moves,
+			"held_extra_storage", c.extra, "attempted_body_bytes", int(c.size))
+	}
+}
+
 // Report only aggregate sizes and packet IDs, never payloads or identities.
 func (c *pendingConn) logBacklog(log *slog.Logger) {
 	var byCount, byBytes uint32

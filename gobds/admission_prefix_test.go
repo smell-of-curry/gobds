@@ -2,6 +2,7 @@ package gobds
 
 import (
 	"bytes"
+	"encoding/json"
 	"errors"
 	"image/color"
 	"log/slog"
@@ -185,5 +186,30 @@ func TestAdmissionOrdinaryTotalLimit(t *testing.T) {
 		if err != nil || got.(*packet.SetTime).Time != int32(i) {
 			t.Fatalf("packet %d was dropped or reordered: %v", i, err)
 		}
+	}
+}
+
+func TestAdmissionExtendedLog(t *testing.T) {
+	var b bytes.Buffer
+	log := slog.New(slog.NewJSONHandler(&b, nil))
+	q := pendingConn{held: ordinaryAllowance + 1000, moves: 1000}
+	q.logExtendedAdmission(log)
+	if b.Len() != 0 {
+		t.Fatal("logged a join without ordinary overflow")
+	}
+	if err := q.hold(&packet.Text{TextType: packet.TextTypeRaw, Message: "private"}); err != nil {
+		t.Fatal(err)
+	}
+	q.logExtendedAdmission(log)
+	var fields map[string]any
+	if err := json.Unmarshal(b.Bytes(), &fields); err != nil {
+		t.Fatal(err)
+	}
+	delete(fields, "time")
+	delete(fields, "level")
+	if len(fields) != 5 || fields["msg"] != "managed extended prefix admitted" ||
+		fields["held_packets"] != float64(q.held) || fields["held_moves"] != float64(q.moves) ||
+		fields["held_extra_storage"] != float64(q.extra) || fields["attempted_body_bytes"] != float64(q.size) {
+		t.Fatalf("unexpected extended admission log: %s", b.String())
 	}
 }

@@ -389,6 +389,7 @@ func (gb *GoBDS) startGame(conn, serverConn session.Conn, srv *Server, ctx conte
 		return nil, outcome, reason
 	}
 	if pending != nil {
+		pending.logExtendedAdmission(srv.Log)
 		pending.counts = nil
 		if client, ok := conn.(interface{ Flush() error }); ok {
 			pending.flush = client.Flush

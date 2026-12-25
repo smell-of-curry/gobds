@@ -287,22 +287,30 @@ func testGameActivityProxySession(t *testing.T, transport, mode string) {
 		ClientData: login.ClientData{LanguageCode: "es_MX",
 			MemoryTier: 4, DeviceOS: protocol.DeviceAndroid},
 	}
-	replayed := make(chan struct{}, 1)
+	replayed := make(chan string, 1)
+	observeReplay := mode == "slow-mobile" || mode == "managed"
 	if managed != nil {
 		srv.IdentityPublisher = managed.publisher
 		dialer.PacketFunc = managed.pauseClient(ctx)
-		if mode == "slow-mobile" {
-			// The simulated mobile client does not process the buffered prefix
-			// until its tail reaches the transport.
+		if observeReplay {
+			// Wait for both markers at the client transport before reading.
+			// A concurrent ReadPacket can otherwise race the dialer's transfer
+			// of a previous packet from its single slot to its deferred list.
+			var markers []string
 			inner := dialer.PacketFunc
 			dialer.PacketFunc = func(h packet.Header, p []byte, src, dst net.Addr) {
 				inner(h, p, src, dst)
-				if h.PacketID == packet.IDText {
+				switch h.PacketID {
+				case packet.IDText:
 					var text packet.Text
 					text.Marshal(protocol.NewReader(bytes.NewBuffer(p), 0, false))
-					if text.Message == "second" {
+					markers = append(markers, text.Message)
+				case packet.IDSetTime:
+					var tail packet.SetTime
+					tail.Marshal(protocol.NewReader(bytes.NewBuffer(p), 0, false))
+					if tail.Time == replayTailTime {
 						select {
-						case replayed <- struct{}{}:
+						case replayed <- strings.Join(markers, ","):
 						default:
 						}
 					}
@@ -399,9 +407,12 @@ func testGameActivityProxySession(t *testing.T, transport, mode string) {
 		t.Fatalf("client received voxel registry %+v, want %+v", got, voxelShapes)
 	}
 
-	if mode == "slow-mobile" {
+	if observeReplay {
 		select {
-		case <-replayed:
+		case got := <-replayed:
+			if got != "first,second" {
+				t.Fatalf("text order at the client transport: %q", got)
+			}
 		case <-ctx.Done():
 			t.Fatal("missing tail of delayed admission")
 		}

@@ -8,7 +8,7 @@ import (
 )
 
 // Only packets beyond the original ordinary allowance pay this additional
-// charge. Keep the actual decoded values for replay. Re-marshalling a packet
+// charge. Keep the actual decoded values for replay. Encoding a packet again
 // for storage can lose conditional fields, and map frames can be partial.
 //
 // Budget for decoded protocol values by charging each referenced allocation

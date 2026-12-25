@@ -26,6 +26,7 @@ func TestNetherNetAdmission(t *testing.T) {
 }
 
 const pendingMoves = 40_960
+const replayTailTime = 1_234_567
 
 // Alternate tiny actor updates with distinct partial updates of one map.
 // Losing or merging one such update would leave stale pixels on the client.
@@ -199,6 +200,11 @@ func (f *managedFixture) script(ctx context.Context, b *minecraft.Conn, a *gameA
 		return b.Close()
 	}
 	if err := send(&packet.Text{TextType: packet.TextTypeRaw, Message: "second"}); err != nil {
+		return err
+	}
+	// A final marker lets the simulated client finish receiving both text
+	// packets before it consumes the dialer's deferred queue.
+	if err := send(&packet.SetTime{Time: replayTailTime}); err != nil {
 		return err
 	}
 	if err := send(&packet.ScriptMessage{Identifier: identity.AdmittedID, Data: stale}); err != nil {

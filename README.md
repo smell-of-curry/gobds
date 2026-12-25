@@ -272,6 +272,11 @@ Replay passes the original decoded objects to normal session handlers in
 order and flushes the client between 512-packet pages. This preserves partial
 map updates and player-list changes even when initialization is slow.
 
+A successful join that exceeds 32,768 ordinary packets emits one
+`managed extended prefix admitted` record with aggregate counts and sizes.
+It marks admission before replay. It cannot establish that replay completed.
+Smaller joins omit this record.
+
 When a boundary is reached, the connection still fails closed. A managed
 backlog warning identifies the limit and gives the packet IDs contributing
 the most attempted packets and body bytes. Counts include the rejected
