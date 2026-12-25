@@ -23,7 +23,7 @@ func NewService(log *slog.Logger, c service.Config) *Service {
 }
 
 var (
-	// ErrRecordNotFound is returned when no authentication record is found.
+	// ErrRecordNotFound is returned when there is no current Hub transfer record.
 	ErrRecordNotFound = errors.New("no authentication record found")
 )
 
@@ -57,12 +57,9 @@ func (s *Service) AuthenticationOf(xuid string, ctx context.Context) (*ResponseM
 		}
 
 		switch response.StatusCode {
-		case http.StatusNotFound:
+		case http.StatusNotFound, http.StatusGone:
 			_ = response.Body.Close()
 			return nil, ErrRecordNotFound
-		case http.StatusGone:
-			_ = response.Body.Close()
-			return nil, fmt.Errorf("expired authentication record for: %s", xuid)
 		case http.StatusOK:
 			var responseModel ResponseModel
 			if err = json.NewDecoder(response.Body).Decode(&responseModel); err != nil {

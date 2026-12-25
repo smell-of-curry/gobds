@@ -345,6 +345,10 @@ func testGameActivityProxySession(t *testing.T, transport, mode string) {
 		if metrics.Outcomes["joined"] != 0 || metrics.InFlight != 0 || len(a.sample(time.Now(), false).Sessions) != 0 {
 			t.Fatal("failed admission counted as joined")
 		}
+		want := map[string]string{"aborted": "managed_identity_failed", "denied": "managed_admission_failed"}[mode]
+		if metrics.Outcomes[want] != 1 {
+			t.Fatalf("outcomes %v, want %s", metrics.Outcomes, want)
+		}
 		return
 	}
 	if err != nil {
