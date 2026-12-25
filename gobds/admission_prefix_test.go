@@ -26,7 +26,12 @@ func TestAdmissionMixedReplay(t *testing.T) {
 	}
 	enqueue(&packet.LevelChunk{RawPayload: make([]byte, 1<<20)})
 	for i := range pendingMoves {
-		if i%1024 == 0 {
+		if i == prefixPage-2 {
+			// Split an entity lifetime boundary across replay pages.
+			enqueue(&packet.RemoveActor{EntityUniqueID: 7})
+			enqueue(&packet.AddActor{EntityRuntimeID: 7, EntityUniqueID: 7, EntityType: "minecraft:chicken"})
+		}
+		if i%1024 == 512 {
 			enqueue(&packet.ScriptMessage{Identifier: "test:public", Data: []byte("ordinary message")})
 			enqueue(&packet.Text{TextType: packet.TextTypeRaw, Message: "notice"})
 			enqueue(&packet.RemoveActor{EntityUniqueID: 7})
@@ -105,7 +110,12 @@ func TestAdmissionReplayFlushFailure(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if pk, err := q.ReadPacket(); pk != nil || !errors.Is(err, failed) {
-		t.Fatalf("unexpected continuation: %v, %v", pk, err)
+	for range 2 {
+		if pk, err := q.ReadPacket(); pk != nil || !errors.Is(err, failed) {
+			t.Fatalf("unexpected continuation: %v, %v", pk, err)
+		}
+		if q.prefix != nil || q.counts != nil || q.flush != nil {
+			t.Fatal("failed replay retained queue or connection callback")
+		}
 	}
 }

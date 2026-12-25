@@ -37,6 +37,7 @@ type pendingConn struct {
 	limit     string
 	flush     func() error
 	flushNext bool
+	drainErr  error
 
 	// verified is written by the upstream reader and read after it exits.
 	verified bool
@@ -105,9 +106,15 @@ func (c *pendingConn) hold(pk packet.Packet) (err error) {
 // Each page is replayed through the normal session handlers. Flush between
 // pages so a large admission cannot create one oversized client batch.
 func (c *pendingConn) ReadPacket() (packet.Packet, error) {
+	if c.drainErr != nil {
+		return nil, c.drainErr
+	}
 	if c.flushNext {
 		c.flushNext = false
 		if err := c.flush(); err != nil {
+			// Do not retain or resume a partial replay after this client failed.
+			c.prefix, c.flush, c.counts = nil, nil, nil
+			c.drainErr = err
 			return nil, err
 		}
 	}
