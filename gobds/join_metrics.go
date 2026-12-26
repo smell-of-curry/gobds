@@ -53,6 +53,9 @@ const (
 	joinManagedClientClosed
 	joinManagedTimeout
 	joinManagedBacklogFull
+	joinTrainerDenied
+	joinTrainerHeld
+	joinTrainerFailed
 	joinOutcomeCount
 )
 
@@ -62,6 +65,7 @@ var joinOutcomeNames = [joinOutcomeCount]string{
 	"client_spawn_failed", "backend_spawn_failed", "both_spawns_failed",
 	"managed_identity_failed", "managed_ready_failed", "managed_admission_failed",
 	"managed_client_closed", "managed_timeout", "managed_backlog_full",
+	"trainer_denied", "trainer_held", "trainer_failed",
 }
 
 type joinPhase uint8

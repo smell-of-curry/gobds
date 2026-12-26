@@ -36,6 +36,7 @@ type GoBDS struct {
 
 	servers  []*Server
 	activity *gameActivityConfig
+	trainer  *trainerGate
 
 	wg sync.WaitGroup
 }
@@ -52,6 +53,7 @@ func (c *Config) New() (*GoBDS, error) {
 		ctx:      ctx,
 		cancel:   cancel,
 		activity: gameActivityFromEnv(c.Log),
+		trainer:  trainerAdmissionFromEnv(c.Log, len(c.Servers) > 1),
 	}
 
 	if len(c.Servers) == 0 {
@@ -224,6 +226,9 @@ func (gb *GoBDS) admit(conn session.Conn, srv *Server, ctx context.Context) (joi
 		if !gb.handleSecureSlots(srv, displayName) {
 			return joinCapacityRejected, fmt.Errorf("the server is at full capacity")
 		}
+	}
+	if gb.trainer != nil {
+		return gb.trainer.check(ctx, srv.Name, identityData.XUID)
 	}
 	return joinSucceeded, nil
 }
