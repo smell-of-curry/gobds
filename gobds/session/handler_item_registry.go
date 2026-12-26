@@ -10,6 +10,7 @@ import (
 // ItemRegistryHandler ...
 type ItemRegistryHandler struct {
 	items map[int16]protocol.ItemEntry
+	maps  frameMaps
 	mu    sync.RWMutex
 }
 
@@ -18,8 +19,29 @@ func (h *ItemRegistryHandler) Handle(s *Session, pk packet.Packet, ctx *Context)
 	if ctx.Val() != s.server {
 		return nil
 	}
-	pkt := pk.(*packet.ItemRegistry)
-	h.SetItems(pkt.Items)
+	if pkt, ok := pk.(*packet.ItemRegistry); ok {
+		h.SetItems(pkt.Items)
+		return nil
+	}
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	switch pkt := pk.(type) {
+	case *packet.InventoryContent:
+		slots := h.maps.window(pkt.WindowID)
+		clear(slots)
+		for i, item := range pkt.Content[:min(len(slots), len(pkt.Content))] {
+			slots[i] = h.frameMap(item)
+		}
+	case *packet.InventorySlot:
+		if slots := h.maps.window(pkt.WindowID); pkt.Slot < uint32(len(slots)) {
+			slots[pkt.Slot] = h.frameMap(pkt.NewItem)
+		}
+	case *packet.ItemStackResponse:
+		uniqueIDs := s.GameData().ServerAuthoritativeInventory
+		for _, response := range pkt.Responses {
+			h.maps.move(response, uniqueIDs)
+		}
+	}
 	return nil
 }
 
@@ -35,6 +57,7 @@ func (h *ItemRegistryHandler) SetItems(entries []protocol.ItemEntry) {
 	}
 	h.mu.Lock()
 	h.items = items
+	h.maps = frameMaps{}
 	h.mu.Unlock()
 }
 
