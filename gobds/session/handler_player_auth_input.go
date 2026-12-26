@@ -19,13 +19,18 @@ func NewPlayerAuthInputHandler() *PlayerAuthInputHandler {
 }
 
 // Handle ...
-func (h *PlayerAuthInputHandler) Handle(s *Session, pk packet.Packet, _ *Context) (err error) {
+func (h *PlayerAuthInputHandler) Handle(s *Session, pk packet.Packet, ctx *Context) (err error) {
 	if s.claimFactory != nil {
 		s.claimFactory.Metrics().Packet()
 		start := time.Now()
 		defer func() { s.claimFactory.Metrics().Latency(time.Since(start)) }()
 	}
 	pkt := pk.(*packet.PlayerAuthInput)
+	if use, ok := pkt.ItemInteractionData.Value(); ok && ctx.Val() == s.client && s.denyLocatorFrame(&use, use.LegacyRequestID) {
+		// Keep the movement, stack request and any unrelated actions on this tick.
+		pkt.InputData.Unset(packet.InputFlagPerformItemInteraction)
+		pkt.ItemInteractionData = protocol.Optional[protocol.UseItemTransactionData]{}
+	}
 	originalActions := pkt.BlockActions
 	defer func() {
 		if recovered := recover(); recovered != nil {

@@ -57,6 +57,10 @@ func (h *InventoryTransactionHandler) Handle(s *Session, pk packet.Packet, ctx *
 
 	if h.handleClaimsFailOpen(s, pkt, ctx.Val()) {
 		ctx.Cancel()
+		return nil
+	}
+	if use, ok := pkt.TransactionData.(*protocol.UseItemTransactionData); ok && ctx.Val() == s.client && s.denyLocatorFrame(use, pkt.LegacyRequestID) {
+		ctx.Cancel()
 	}
 	return nil
 }

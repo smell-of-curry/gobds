@@ -31,6 +31,7 @@ type Session struct {
 	client            Conn
 	server            Conn
 	handlers          map[uint32]packetHandler
+	nextFrameMessage  time.Time
 
 	entityFactory *entity.Factory
 	claimFactory  *claim.Factory
@@ -458,6 +459,9 @@ func (s *Session) registerHandlers() {
 		packet.IDCommandRequest:       &CommandRequestHandler{},
 		packet.IDInventoryTransaction: &InventoryTransactionHandler{},
 		packet.IDItemRegistry:         itemRegistry,
+		packet.IDInventorySlot:        itemRegistry,
+		packet.IDInventoryContent:     itemRegistry,
+		packet.IDItemStackResponse:    itemRegistry,
 		packet.IDItemStackRequest:     &ItemStackRequestHandler{},
 		packet.IDLevelChunk:           &LevelChunkHandler{},
 		packet.IDModalFormRequest:     &ModalFormRequestHandler{},
