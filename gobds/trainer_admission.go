@@ -26,8 +26,8 @@ var (
 	trainerXUID    = regexp.MustCompile(`^[1-9][0-9]{0,19}$`)
 	trainerWorldID = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{0,63}$`)
 
-	errTrainerHeld        = errors.New("Your trainer is temporarily held for a world transfer. Please try again later.")
-	errTrainerUnavailable = errors.New("Could not verify your trainer world. Please try again later.")
+	errTrainerHeld        = errors.New("trainer temporarily held for a world transfer, please try again later")
+	errTrainerUnavailable = errors.New("could not verify your trainer world, please try again later")
 )
 
 type trainerAdmissionRequest struct {
