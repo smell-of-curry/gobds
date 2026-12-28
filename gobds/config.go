@@ -82,6 +82,7 @@ func (c UserConfig) Config(log *slog.Logger) (Config, error) {
 		return conf, fmt.Errorf("error loading commands: %w", err)
 	}
 
+	var packReuse serverPackReuse
 	for _, server := range c.Network.Servers {
 		if err := server.validate(); err != nil {
 			return Config{}, fmt.Errorf("server %q: %w", server.Name, err)
@@ -111,7 +112,7 @@ func (c UserConfig) Config(log *slog.Logger) (Config, error) {
 		}
 		var packs []packOffer
 		if server.UseServerPacks {
-			packs, srv.Translations, err = c.serverPacks(server, srv.Log)
+			packs, srv.Translations, err = packReuse.load(c, server, srv.Log)
 			if err != nil {
 				return Config{}, fmt.Errorf("server %q resource packs: %w", server.Name, err)
 			}
