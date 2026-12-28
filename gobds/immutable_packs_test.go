@@ -69,17 +69,18 @@ func TestImmutablePacksConcurrentTransfers(t *testing.T) {
 	if e != nil {
 		t.Fatal(e)
 	}
+	if first["en_US"]["probe"] != "layer1" {
+		t.Fatal("pack priority changed")
+	}
+	first["en_US"]["probe"] = "changed"
 	b, second, e := memo.load(c, specs, quiet)
 	if e != nil {
 		t.Fatal(e)
 	}
-	if first["en_US"]["probe"] != "layer1" || second["en_US"]["probe"] != "layer1" || a[0].pack != b[0].pack {
+	if second["en_US"]["probe"] != "layer1" || a[0].pack != b[0].pack {
 		t.Fatal("pack priority or sharing changed")
 	}
-	first["en_US"]["probe"] = "changed"
-	if second["en_US"]["probe"] != "layer1" {
-		t.Fatal("shared mutable language")
-	}
+
 	var wg sync.WaitGroup
 	barrier := make(chan struct{})
 	for i, stack := range [][]packOffer{a, b} {
@@ -176,6 +177,11 @@ func TestImmutablePacksConcurrentTransfers(t *testing.T) {
 	third, more, err := memo.load(c, specs, quiet)
 	if err != nil {
 		t.Fatal(err)
+	}
+	more["en_US"]["probe"] = "third"
+	_, fourth, err := memo.load(c, specs, quiet)
+	if err != nil || fourth["en_US"]["probe"] != "layer1" {
+		t.Fatal("reuse mutated cached translations")
 	}
 	wg.Go(func() {
 		<-barrier

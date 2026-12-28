@@ -145,7 +145,16 @@ func TestServerPackReuseDirectory(t *testing.T) {
 	}
 	var c UserConfig
 	var memo serverPackReuse
-	s := ServerConfig{UseServerPacks: true, Packs: []PackConfig{{Path: dir}}}
+	archive := filepath.Join(t.TempDir(), "archive.mcpack")
+	if err := os.WriteFile(archive, data, 0600); err != nil {
+		t.Fatal(err)
+	}
+	one := ServerConfig{UseServerPacks: true, Packs: []PackConfig{{Path: archive}}}
+	cached, _, err := memo.load(c, one, slog.Default())
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := ServerConfig{UseServerPacks: true, Packs: []PackConfig{{Path: archive}, {Path: dir}}}
 	a, _, err := memo.load(c, s, slog.Default())
 	if err != nil {
 		t.Fatal(err)
@@ -154,7 +163,11 @@ func TestServerPackReuseDirectory(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if a[0].pack == b[0].pack {
+	fresh, _, err := memo.load(c, one, slog.Default())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if a[0].pack == b[0].pack || a[1].pack == b[1].pack || cached[0].pack == fresh[0].pack {
 		t.Fatal("shared a compiled directory")
 	}
 }
