@@ -29,6 +29,7 @@ type Config struct {
 	ClaimDenyRendering bool
 	Traffic            TrafficConfig
 	TrafficMetrics     *TrafficMetrics
+	ClientSounds       *LevelSoundCounts
 
 	EntityFactory *entity.Factory
 	ClaimFactory  *claim.Factory
@@ -58,7 +59,8 @@ func (c Config) New() *Session {
 		corrective: correctiveState{
 			last: make(map[correctiveKey]time.Time),
 		},
-		traffic: newTrafficState(c.Traffic, c.TrafficMetrics),
+		clientSounds: c.ClientSounds,
+		traffic:      newTrafficState(c.Traffic, c.TrafficMetrics),
 
 		disablePingIndicator: c.DisablePingIndicator,
 		lastForwardedPing:    -1,

@@ -91,6 +91,28 @@ completed phases. They use exclusive lower and inclusive upper bounds from
 backend dial includes the upstream voxel registry handshake. Client and backend
 spawn run in parallel, so use `accepted_to_ready` for the combined latency.
 
+### Interpreting sound and private login diagnostics
+
+The optional world-level fields `level_sound_client_reads` and
+`level_sound_backend_decodes` count decoded LevelSoundEvent classes by
+direction. The client reader counts events before relay handling. The private
+decoder counts events from the game, including events that may be queued or
+rejected. Draining an admission queue does not count the same event again.
+Each field omits zero buckets. Unrecognised names map to `other`.
+
+A managed backlog rejection also includes `pending_level_sounds` if it
+contained any. This counts attempts on the private side, including a rejected
+packet. It overlaps the world counters and can span multiple minutes.
+Do not add the two directions or infer the original producer. A single
+client event can be echoed to multiple connections by the game.
+
+A failed private dial logs `dial_decoded` in fixed milestone order, excluding
+packets deferred before decoding. When a Disconnect was decoded before the
+dial ended, `disconnect_reason` reports the protocol enum (−1 for unassigned
+values) and `disconnect_hidden` reports the screen flag. The error category
+replaces free-form transport text. No disconnect text, address, packet body
+or player identifier is part of these new diagnostics.
+
 ## Why the packets stop here
 
 The Script API runs after BDS has accepted an action, and some client actions

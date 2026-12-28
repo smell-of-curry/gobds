@@ -252,6 +252,7 @@ func testGameActivityProxySession(t *testing.T, transport, mode string) {
 	a := cfg.world("GOLD", log)
 	managed := newManagedFixture(t, mode)
 	backendSpawned := make(chan error, 1)
+	heard := make(chan bool, 1)
 	go func() {
 		conn, err := backend.Accept()
 		if err != nil {
@@ -264,6 +265,19 @@ func testGameActivityProxySession(t *testing.T, transport, mode string) {
 			err = managed.script(ctx, b, a)
 		}
 		backendSpawned <- err
+		if err == nil && mode == "managed" {
+			for {
+				pk, e := b.ReadPacket()
+				if e != nil {
+					heard <- false
+					return
+				}
+				if sound, ok := pk.(*packet.LevelSoundEvent); ok {
+					heard <- sound.SoundType == packet.SoundEventNote && sound.ExtraData == 789
+					return
+				}
+			}
+		}
 	}()
 
 	userCfg := UserConfig{}
@@ -424,6 +438,7 @@ func testGameActivityProxySession(t *testing.T, transport, mode string) {
 		}
 		_ = client.SetReadDeadline(time.Now().Add(readTimeout))
 		count := 0
+		var sounds []packet.LevelSoundEvent
 		seen := make([]bool, pendingMoves+1)
 		for _, want := range []string{"first", "second"} {
 			for {
@@ -435,6 +450,8 @@ func testGameActivityProxySession(t *testing.T, transport, mode string) {
 					t.Fatal("identity signal escaped to client")
 				}
 				switch event := pk.(type) {
+				case *packet.LevelSoundEvent:
+					sounds = append(sounds, *event)
 				case *packet.MoveActorAbsolute, *packet.ClientBoundMapItemData, *packet.SetActorMotion:
 					if mode != "slow-mobile" {
 						continue
@@ -467,6 +484,25 @@ func testGameActivityProxySession(t *testing.T, transport, mode string) {
 				}
 			}
 		}
+		if mode == "managed" {
+			if len(sounds) != 2 || sounds[0].SoundType != packet.SoundEventStep || sounds[0].ExtraData != 123 || sounds[1].SoundType != "synthetic" || sounds[1].ExtraData != 456 {
+				t.Fatal("pending sounds lost or reordered")
+			}
+			if err := client.WritePacket(&packet.LevelSoundEvent{SoundType: packet.SoundEventNote, ExtraData: 789}); err != nil {
+				t.Fatal(err)
+			}
+			if err := client.Flush(); err != nil {
+				t.Fatal(err)
+			}
+			select {
+			case ok := <-heard:
+				if !ok {
+					t.Fatal("changed client sound")
+				}
+			case <-ctx.Done():
+				t.Fatal("missing client sound")
+			}
+		}
 	}
 	started := waitForSessionObservation(t, ctx, a, false)
 	if started.XUID != "12345" {
@@ -492,7 +528,11 @@ func testGameActivityProxySession(t *testing.T, transport, mode string) {
 	<-listenerDone
 	sessions.Wait()
 
-	join := srv.joins.snapshot(srv.Name, time.Now()).Transports[transport]
+	report := srv.joins.snapshot(srv.Name, time.Now())
+	if mode == "managed" && (!reflect.DeepEqual(report.ClientSounds, map[string]uint64{"note": 1}) || !reflect.DeepEqual(report.BackendSounds, map[string]uint64{"step": 1, "other": 1})) {
+		t.Fatal("sound read counts mixed or replayed twice")
+	}
+	join := report.Transports[transport]
 	if join.PackNegotiationsStarted != 1 || join.Accepted != 1 || join.InFlight != 0 ||
 		join.Outcomes["joined"] != 1 || join.SessionsEnded != 1 {
 		t.Fatalf("unexpected join metrics for %s: %+v", transport, join)

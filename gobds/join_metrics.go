@@ -6,6 +6,8 @@ import (
 	"io"
 	"sync"
 	"time"
+
+	"github.com/smell-of-curry/gobds/gobds/session"
 )
 
 const joinMetricsPeriod = time.Minute
@@ -113,13 +115,15 @@ type joinWindowCounters struct {
 	latencies               [joinPhaseCount]joinHistogram
 }
 
-// joinMetrics is per world. It touches only connection lifecycle events and
-// holds no identity, address, packet data, or per-session history.
+// joinMetrics is per world. It holds fixed counters, never user identities,
+// addresses, packet payloads, or per-session history.
 type joinMetrics struct {
-	mu        sync.Mutex
-	startedAt time.Time
-	inFlight  [joinTransportCount]uint64
-	windows   [joinTransportCount]joinWindowCounters
+	clientSounds  session.LevelSoundCounts
+	backendSounds session.LevelSoundCounts
+	mu            sync.Mutex
+	startedAt     time.Time
+	inFlight      [joinTransportCount]uint64
+	windows       [joinTransportCount]joinWindowCounters
 }
 
 func (m *joinMetrics) packNegotiationStarted(transport joinTransport) {
@@ -168,6 +172,8 @@ type joinTransportReport struct {
 }
 
 type joinMetricsReport struct {
+	ClientSounds        map[string]uint64              `json:"level_sound_client_reads,omitempty"`
+	BackendSounds       map[string]uint64              `json:"level_sound_backend_decodes,omitempty"`
 	Type                string                         `json:"type"`
 	SchemaVersion       int                            `json:"schema_version"`
 	Server              string                         `json:"server"`
@@ -189,6 +195,7 @@ func (m *joinMetrics) snapshot(world string, now time.Time) joinMetricsReport {
 	m.mu.Unlock()
 
 	report := joinMetricsReport{
+		ClientSounds: m.clientSounds.Delta(), BackendSounds: m.backendSounds.Delta(),
 		Type: "join_metrics", SchemaVersion: 1, Server: world,
 		StartedAt: start.UTC(), EndedAt: now.UTC(), PeriodMS: now.Sub(start).Milliseconds(),
 		BucketUpperBoundsMS: joinBucketUpperBoundsMS[:],

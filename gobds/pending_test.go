@@ -199,6 +199,14 @@ func (f *managedFixture) script(ctx context.Context, b *minecraft.Conn, a *gameA
 		}
 		return b.Close()
 	}
+	if f.mode == "managed" {
+		if err := send(&packet.LevelSoundEvent{SoundType: packet.SoundEventStep, ExtraData: 123}); err != nil {
+			return err
+		}
+		if err := send(&packet.LevelSoundEvent{SoundType: "synthetic", ExtraData: 456}); err != nil {
+			return err
+		}
+	}
 	if err := send(&packet.Text{TextType: packet.TextTypeRaw, Message: "second"}); err != nil {
 		return err
 	}
