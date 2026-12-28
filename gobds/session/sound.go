@@ -36,7 +36,7 @@ type LevelSoundCounts struct {
 	buckets [otherSound + 1]atomic.Uint64
 }
 
-// Observe counts an event without changing it. Long or unrecognised names
+// Observe counts an event without changing it. Long or unrecognized names
 // take a single fixed bucket.
 func (m *LevelSoundCounts) Observe(ev *packet.LevelSoundEvent) {
 	if m == nil {

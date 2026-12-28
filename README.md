@@ -98,7 +98,7 @@ The optional world-level fields `level_sound_client_reads` and
 direction. The client reader counts events before relay handling. The private
 decoder counts events from the game, including events that may be queued or
 rejected. Draining an admission queue does not count the same event again.
-Each field omits zero buckets. Unrecognised names map to `other`.
+Each field omits zero buckets. Unrecognized names map to `other`.
 
 A managed backlog rejection also includes `pending_level_sounds` if it
 contained any. This counts attempts on the private side, including a rejected
