@@ -18,9 +18,27 @@ var knownSounds = [...]string{
 	packet.SoundEventBreak, packet.SoundEventBreakBlock, packet.SoundEventPlace,
 	packet.SoundEventItemUseOn, packet.SoundEventExplode,
 	packet.SoundEventRecordPlaying, packet.SoundEventRecordNull,
+	packet.SoundEventFly, packet.SoundEventFall, packet.SoundEventFallBig,
+	packet.SoundEventFallSmall, packet.SoundEventTakeoff, packet.SoundEventSpawn,
+	packet.SoundEventAmbientBaby, packet.SoundEventAmbientInWater, packet.SoundEventAmbientCave,
+	packet.SoundEventBreathe, packet.SoundEventWater, packet.SoundEventLava,
+	packet.SoundEventLavaPop, packet.SoundEventSplash, packet.SoundEventBubbleColumnUpwards,
+	packet.SoundEventBubbleColumnDownwards, packet.SoundEventBubblePop, packet.SoundEventBeaconAmbient,
+	packet.SoundEventConduitAmbient, packet.SoundEventPop, packet.SoundEventPickup,
+	packet.SoundEventEat, packet.SoundEventDrink, packet.SoundEventBurp,
+	packet.SoundEventChestOpen, packet.SoundEventChestClosed, packet.SoundEventDoorOpen,
+	packet.SoundEventDoorClose, packet.SoundEventPressurePlateClickOn, packet.SoundEventPressurePlateClickOff,
+	packet.SoundEventSculkSensorPowerOn, packet.SoundEventSculkSensorPowerOff, packet.SoundEventTeleport,
+	packet.SoundEventPortal, packet.SoundEventThrow, packet.SoundEventShoot,
+	packet.SoundEventAttack, packet.SoundEventAttackNoDamage, packet.SoundEventAttackStrong,
+	packet.SoundEventBow, packet.SoundEventBowHit, packet.SoundEventThunder,
+	packet.SoundEventFire, packet.SoundEventUndefined,
 }
 
 const otherSound = len(knownSounds)
+
+// LevelSoundClassCount includes the fallback bucket for report size checks.
+const LevelSoundClassCount = otherSound + 1
 
 var soundIndex = func() map[string]int {
 	m := make(map[string]int, len(knownSounds))
@@ -33,7 +51,7 @@ var soundIndex = func() map[string]int {
 // LevelSoundCounts tracks anonymous LevelSoundEvent classes at a single read
 // boundary. No string or packet supplied by the peer is retained.
 type LevelSoundCounts struct {
-	buckets [otherSound + 1]atomic.Uint64
+	buckets [LevelSoundClassCount]atomic.Uint64
 }
 
 // Observe counts an event without changing it. Long or unrecognized names

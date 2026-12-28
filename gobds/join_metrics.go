@@ -120,10 +120,28 @@ type joinWindowCounters struct {
 type joinMetrics struct {
 	clientSounds  session.LevelSoundCounts
 	backendSounds session.LevelSoundCounts
+	pendingSounds pendingSoundWindow
 	mu            sync.Mutex
 	startedAt     time.Time
 	inFlight      [joinTransportCount]uint64
 	windows       [joinTransportCount]joinWindowCounters
+}
+
+// Record a managed queue once when admission ends, including failed joins
+// and the rejected attempt. This is a subset of backend decodes, possibly
+// spanning several decode windows. Never add these counts to backend totals.
+type pendingSoundWindow struct {
+	Queues      uint64 `json:"queues"`
+	Attempts    uint64 `json:"attempts"`
+	MaxPerQueue uint64 `json:"max_per_queue"`
+}
+
+func (m *joinMetrics) recordPendingSounds(n uint64) {
+	m.mu.Lock()
+	m.pendingSounds.Queues++
+	m.pendingSounds.Attempts += n
+	m.pendingSounds.MaxPerQueue = max(m.pendingSounds.MaxPerQueue, n)
+	m.mu.Unlock()
 }
 
 func (m *joinMetrics) packNegotiationStarted(transport joinTransport) {
@@ -172,6 +190,7 @@ type joinTransportReport struct {
 }
 
 type joinMetricsReport struct {
+	PendingSounds       *pendingSoundWindow            `json:"pending_level_sound_summary,omitempty"`
 	ClientSounds        map[string]uint64              `json:"level_sound_client_reads,omitempty"`
 	BackendSounds       map[string]uint64              `json:"level_sound_backend_decodes,omitempty"`
 	Type                string                         `json:"type"`
@@ -189,6 +208,8 @@ type joinMetricsReport struct {
 func (m *joinMetrics) snapshot(world string, now time.Time) joinMetricsReport {
 	m.mu.Lock()
 	start := m.startedAt
+	pending := m.pendingSounds
+	m.pendingSounds = pendingSoundWindow{}
 	windows, inFlight := m.windows, m.inFlight
 	m.startedAt = now
 	m.windows = [joinTransportCount]joinWindowCounters{}
@@ -200,6 +221,9 @@ func (m *joinMetrics) snapshot(world string, now time.Time) joinMetricsReport {
 		StartedAt: start.UTC(), EndedAt: now.UTC(), PeriodMS: now.Sub(start).Milliseconds(),
 		BucketUpperBoundsMS: joinBucketUpperBoundsMS[:],
 		Transports:          make(map[string]joinTransportReport, joinTransportCount),
+	}
+	if pending.Queues > 0 {
+		report.PendingSounds = &pending
 	}
 	for i := range windows {
 		window := &windows[i]

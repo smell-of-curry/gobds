@@ -11,6 +11,7 @@ import (
 
 	"github.com/sandertv/gophertunnel/minecraft"
 	"github.com/sandertv/gophertunnel/minecraft/protocol/packet"
+	"github.com/smell-of-curry/gobds/gobds/session"
 )
 
 func TestPendingSoundsAcrossReports(t *testing.T) {
@@ -43,10 +44,37 @@ func TestPendingSoundsAcrossReports(t *testing.T) {
 	if !bytes.Contains(out.Bytes(), []byte(`"pending_level_sounds":{"other":1}`)) || bytes.Contains(out.Bytes(), []byte("private")) || bytes.Contains(out.Bytes(), []byte("987654321")) {
 		t.Fatal("unexpected queue diagnostics")
 	}
+	if blocked.soundAttempts != 1 {
+		t.Fatal("missing rejected attempt")
+	}
 	if third := metrics.snapshot("TEST", time.Now()); len(third.BackendSounds) != 1 || third.BackendSounds["other"] != 1 {
 		t.Fatal("rejected event missing")
 	}
 }
+func TestPendingSoundWindow(t *testing.T) {
+	var m joinMetrics
+	var q pendingConn
+	if err := q.hold(&packet.LevelSoundEvent{SoundType: packet.SoundEventChestOpen}); err != nil {
+		t.Fatal(err)
+	}
+	if err := q.hold(&packet.SetTime{}); err != nil {
+		t.Fatal(err)
+	}
+	if m.snapshot("TEST", time.Now()).PendingSounds != nil {
+		t.Fatal("unfinished admission")
+	}
+	m.recordPendingSounds(q.soundAttempts)
+	m.recordPendingSounds(0)
+	m.recordPendingSounds(2)
+	report := m.snapshot("TEST", time.Now())
+	if report.PendingSounds == nil || *report.PendingSounds != (pendingSoundWindow{Queues: 3, Attempts: 3, MaxPerQueue: 2}) {
+		t.Fatal("pending sound accounting")
+	}
+	if m.snapshot("TEST", time.Now()).PendingSounds != nil {
+		t.Fatal("counts carried into next window")
+	}
+}
+
 func TestSoundReportEnvelope(t *testing.T) {
 	var m joinMetrics
 	for i := range m.windows {
@@ -66,7 +94,8 @@ func TestSoundReportEnvelope(t *testing.T) {
 		t.Fatal("mixed directions")
 	}
 	// Larger than the fixed vocabulary and the largest allowed labels.
-	for i := range 32 {
+	r.PendingSounds = &pendingSoundWindow{Queues: math.MaxUint64, Attempts: math.MaxUint64, MaxPerQueue: math.MaxUint64}
+	for i := range session.LevelSoundClassCount {
 		label := string(rune('A'+i)) + "01234567890123456789012345678901"
 		r.ClientSounds[label] = math.MaxUint64
 		r.BackendSounds[label] = math.MaxUint64

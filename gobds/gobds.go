@@ -365,6 +365,7 @@ func (gb *GoBDS) startGame(conn, serverConn session.Conn, srv *Server, ctx conte
 		}
 		if pending != nil {
 			admissionErr = pending.admit(ctx, fail, srv.IdentityPublisher, conn.IdentityData(), ready)
+			srv.joins.recordPendingSounds(pending.soundAttempts)
 			if admissionErr != nil {
 				fail(admissionErr)
 			}

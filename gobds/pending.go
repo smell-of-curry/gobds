@@ -29,17 +29,18 @@ func (c joinCause) Error() string { return joinOutcomeNames[c] }
 // receive the entire non-identity prefix, in order, only after admission.
 type pendingConn struct {
 	session.Conn
-	prefix      [][]packet.Packet
-	counts      map[uint32]frameCount
-	soundCounts *session.LevelSoundCounts
-	size        byteCount
-	held        int
-	moves       int
-	extra       int
-	limit       string
-	flush       func() error
-	flushNext   bool
-	drainErr    error
+	prefix        [][]packet.Packet
+	counts        map[uint32]frameCount
+	soundCounts   *session.LevelSoundCounts
+	soundAttempts uint64
+	size          byteCount
+	held          int
+	moves         int
+	extra         int
+	limit         string
+	flush         func() error
+	flushNext     bool
+	drainErr      error
 
 	// verified is written by the upstream reader and read after it exits.
 	verified bool
@@ -148,6 +149,7 @@ func (c *pendingConn) count(pk packet.Packet, n byteCount) {
 			c.soundCounts = &session.LevelSoundCounts{}
 		}
 		c.soundCounts.Observe(sound)
+		c.soundAttempts++
 	}
 	if c.counts == nil {
 		c.counts = make(map[uint32]frameCount)
