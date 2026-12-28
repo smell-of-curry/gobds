@@ -243,13 +243,15 @@ func (gb *GoBDS) accept(conn session.Conn, srv *Server, ctx context.Context, tim
 	ctx2, cancel := context.WithTimeout(ctx, time.Minute)
 	defer cancel()
 	phaseStarted = time.Now()
-	serverConn, err := srv.DialerFunc(identityData, clientData, ctx2)
+	observer := &privateDialProtocol{Protocol: minecraft.DefaultProtocol, backendSounds: &srv.joins.backendSounds}
+	serverConn, err := srv.DialerFunc(identityData, clientData, context.WithValue(ctx2, privateDialKey{}, observer))
+	result := observer.finish()
 	if err != nil {
-		srv.Log.Error("error dialing connection", "err", err)
 		outcome := joinBackendDialFailed
 		if errors.Is(err, context.DeadlineExceeded) || errors.Is(ctx2.Err(), context.DeadlineExceeded) {
 			outcome = joinBackendDialTimeout
 		}
+		result.logFailure(srv.Log, outcome)
 		return nil, outcome, fmt.Errorf("error dialing connection")
 	}
 	timings.observe(joinBackendDial, phaseStarted)
@@ -391,6 +393,7 @@ func (gb *GoBDS) startGame(conn, serverConn session.Conn, srv *Server, ctx conte
 	if pending != nil {
 		pending.logExtendedAdmission(srv.Log)
 		pending.counts = nil
+		pending.soundCounts = nil
 		if client, ok := conn.(interface{ Flush() error }); ok {
 			pending.flush = client.Flush
 		}
@@ -419,6 +422,7 @@ func (gb *GoBDS) startGame(conn, serverConn session.Conn, srv *Server, ctx conte
 		ClaimDenyRendering: gb.conf.ClaimDenyRendering,
 		Traffic:            gb.conf.TrafficProtection,
 		TrafficMetrics:     srv.TrafficMetrics,
+		ClientSounds:       &srv.joins.clientSounds,
 		Log:                gb.conf.Log,
 	}.New()
 

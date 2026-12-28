@@ -47,8 +47,9 @@ type Session struct {
 
 	afk afkState
 
-	corrective correctiveState
-	traffic    trafficState
+	corrective   correctiveState
+	traffic      trafficState
+	clientSounds *LevelSoundCounts
 
 	disablePingIndicator bool
 
@@ -318,6 +319,9 @@ func (s *Session) ReadPackets(ctx context.Context) {
 			pk, err := s.client.ReadPacket()
 			if err != nil {
 				return
+			}
+			if sound, ok := pk.(*packet.LevelSoundEvent); ok {
+				s.clientSounds.Observe(sound)
 			}
 			send, err := s.handlePacket(pk, s.client)
 			if err != nil {

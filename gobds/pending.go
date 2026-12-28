@@ -29,16 +29,17 @@ func (c joinCause) Error() string { return joinOutcomeNames[c] }
 // receive the entire non-identity prefix, in order, only after admission.
 type pendingConn struct {
 	session.Conn
-	prefix    [][]packet.Packet
-	counts    map[uint32]frameCount
-	size      byteCount
-	held      int
-	moves     int
-	extra     int
-	limit     string
-	flush     func() error
-	flushNext bool
-	drainErr  error
+	prefix      [][]packet.Packet
+	counts      map[uint32]frameCount
+	soundCounts *session.LevelSoundCounts
+	size        byteCount
+	held        int
+	moves       int
+	extra       int
+	limit       string
+	flush       func() error
+	flushNext   bool
+	drainErr    error
 
 	// verified is written by the upstream reader and read after it exits.
 	verified bool
@@ -75,7 +76,7 @@ func (c *pendingConn) hold(pk packet.Packet) (err error) {
 	}()
 	before := c.size
 	pk.Marshal(protocol.NewWriter(&c.size, 0))
-	c.count(pk.ID(), c.size-before)
+	c.count(pk, c.size-before)
 	moves, extra := c.moves, c.extra
 	switch pk.(type) {
 	case *packet.MoveActorDelta, *packet.MoveActorAbsolute:
@@ -140,7 +141,14 @@ func (c *pendingConn) ReadPacket() (packet.Packet, error) {
 
 // count gathers a bounded histogram of attempted packet sizes and IDs.
 // The protocol header limits packet IDs to ten bits.
-func (c *pendingConn) count(id uint32, n byteCount) {
+func (c *pendingConn) count(pk packet.Packet, n byteCount) {
+	id := pk.ID()
+	if sound, ok := pk.(*packet.LevelSoundEvent); ok {
+		if c.soundCounts == nil {
+			c.soundCounts = &session.LevelSoundCounts{}
+		}
+		c.soundCounts.Observe(sound)
+	}
 	if c.counts == nil {
 		c.counts = make(map[uint32]frameCount)
 	}
@@ -169,6 +177,9 @@ func (c *pendingConn) logBacklog(log *slog.Logger) {
 		if v.bytes > c.counts[byBytes].bytes {
 			byBytes = id
 		}
+	}
+	if sounds := c.soundCounts.Delta(); len(sounds) > 0 {
+		log = log.With("pending_level_sounds", sounds)
 	}
 	log.Warn("managed backlog full", "limit", c.limit, "held_packets", c.held, "held_extra_storage", c.extra,
 		"attempted_body_bytes", int(c.size), "held_moves", c.moves, "top_count_id", byCount,
