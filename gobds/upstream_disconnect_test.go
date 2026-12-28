@@ -29,6 +29,9 @@ type closingPeer struct {
 }
 
 func (p closingPeer) ConvertFromLatest(pk packet.Packet, c *minecraft.Conn) []packet.Packet {
+	if p.at == "radius" && pk.ID() == packet.IDChunkRadiusUpdated {
+		return []packet.Packet{p.dc}
+	}
 	if p.at == "registry" && pk.ID() == packet.IDItemRegistry {
 		return []packet.Packet{p.dc}
 	}
@@ -56,6 +59,7 @@ func TestPrivateDialDisconnectWire(t *testing.T) {
 		{"unknown", "nethernet", "early", packet.DisconnectReasonUnknown, false, "", 0, early},
 		{"canonical-none", "nethernet", "registry", packet.DisconnectReasonNoReason, true, "", 40, early + ",game"},
 		{"late", "nethernet", "spawn", packet.DisconnectReasonServerFull, false, content, 25, early + ",game,registry,radius"},
+		{"registry-kick", "nethernet", "radius", packet.DisconnectReasonKicked, false, content, 55, early + ",game,registry"},
 		{"reserved", "nethernet", "early", 89, false, "", -1, early},
 		{"negative", "nethernet", "early", -1048576, true, "", -1, early},
 		{"future", "nethernet", "early", 2147483647, false, content, -1, early},
@@ -201,7 +205,10 @@ func TestPrivateDialDisconnectWire(t *testing.T) {
 			}
 			wantFields := 5
 			if hasDisconnect {
-				wantFields += 2
+				wantFields += 3
+				if row["radius_request_converted"] != (tt.point == "spawn" || tt.point == "radius") {
+					t.Fatal("unexpected outbound radius conversion")
+				}
 			}
 			if len(row) != wantFields {
 				t.Fatal("unexpected diagnostic field")
