@@ -384,7 +384,9 @@ func (gb *GoBDS) startGame(conn, serverConn session.Conn, srv *Server, ctx conte
 			}
 			srv.Log.Warn("managed admission did not complete", "outcome", joinOutcomeNames[outcome],
 				"elapsed_ms", time.Since(startupAt).Milliseconds(), "backend_spawned", backendErr == nil,
-				"client_ready", clientErr == nil, "identity_verified", pending.verified)
+				"client_ready", clientErr == nil, "identity_verified", pending.verified,
+				"admission_stage", pending.stage(backendErr == nil, clientErr == nil),
+				"first_signal", admissionOrigin(context.Cause(ctx), serverConn, backendErr, admissionErr))
 		} else if outcome == joinSucceeded {
 			outcome = joinBackendSpawnFailed
 		}

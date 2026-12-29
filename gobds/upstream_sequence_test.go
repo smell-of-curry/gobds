@@ -154,6 +154,9 @@ func TestPrivateDialSequence(t *testing.T) {
 			if uint32(result)&sawDisconnect != 0 {
 				t.Fatal("fabricated disconnect")
 			}
+			if (uint32(result)&convertedRadiusRequest != 0) != (tt.mode != "no-registry") {
+				t.Fatal("radius request conversion boundary did not match registry")
+			}
 			want := tt.decoded
 			if tt.ok {
 				want = game + ",registry,radius,spawn"

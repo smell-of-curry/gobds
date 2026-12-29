@@ -33,6 +33,7 @@ const (
 	sawDisconnect
 	hiddenScreen
 	dialEnded
+	convertedRadiusRequest
 )
 const reasonShift = 16
 
@@ -78,6 +79,18 @@ func privateStage(pk packet.Packet) uint32 {
 		return bits
 	}
 	return 0
+}
+
+// Observe outbound conversion only. This cannot prove delivery to BDS.
+func (p *privateDialProtocol) ConvertFromLatest(pk packet.Packet, c *minecraft.Conn) []packet.Packet {
+	out := p.Protocol.ConvertFromLatest(pk, c)
+	if _, ok := pk.(*packet.RequestChunkRadius); ok && len(out) > 0 {
+		prior := p.seen.Load()
+		for prior&(dialEnded|sawDisconnect) == 0 && !p.seen.CompareAndSwap(prior, prior|convertedRadiusRequest) {
+			prior = p.seen.Load()
+		}
+	}
+	return out
 }
 
 func (p *privateDialProtocol) ConvertToLatest(pk packet.Packet, c *minecraft.Conn) []packet.Packet {
@@ -127,7 +140,8 @@ func (r privateDialResult) logFailure(log *slog.Logger, outcome joinOutcome) {
 	bits := uint32(r)
 	if bits&sawDisconnect != 0 {
 		log.Error("error dialing connection", "err", kind, "dial_decoded", r.stages(),
-			"disconnect_reason", int32(bits>>reasonShift)-1, "disconnect_hidden", bits&hiddenScreen != 0)
+			"disconnect_reason", int32(bits>>reasonShift)-1, "disconnect_hidden", bits&hiddenScreen != 0,
+			"radius_request_converted", bits&convertedRadiusRequest != 0)
 		return
 	}
 	log.Error("error dialing connection", "err", kind, "dial_decoded", r.stages())

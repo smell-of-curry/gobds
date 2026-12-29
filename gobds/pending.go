@@ -5,6 +5,7 @@ import (
 	"errors"
 	"log/slog"
 	"strconv"
+	"sync/atomic"
 	"time"
 
 	"github.com/sandertv/gophertunnel/minecraft"
@@ -44,6 +45,9 @@ type pendingConn struct {
 
 	// verified is written by the upstream reader and read after it exits.
 	verified bool
+	// Ready runs concurrently and can outlive the admission reader on cancellation.
+	readyStep *atomic.Uint32
+	admitted  bool
 }
 
 type frameCount struct {
@@ -223,6 +227,10 @@ func (c *pendingConn) admit(ctx context.Context, fail context.CancelCauseFunc, p
 func (c *pendingConn) awaitAdmission(ctx context.Context, fail context.CancelCauseFunc, p *identity.Publisher, a identity.Assertion, clientReady <-chan struct{}) error {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
+	// The sender may unwind after the reader. Keep its tiny status separate
+	// so reporting does not retain the queued packet prefix during cleanup.
+	step := new(atomic.Uint32)
+	c.readyStep = step
 	sent := make(chan error, 1)
 	go func() {
 		select {
@@ -230,7 +238,11 @@ func (c *pendingConn) awaitAdmission(ctx context.Context, fail context.CancelCau
 			return
 		case <-clientReady:
 		}
+		step.Store(readyStarted)
 		err := p.Ready(ctx, a)
+		if err == nil {
+			step.Store(readyDelivered)
+		}
 		// Record before Close so its echo cannot claim the outcome. A cancelled
 		// context means something else already ended this exchange.
 		if err != nil && ctx.Err() == nil {
@@ -246,6 +258,7 @@ func (c *pendingConn) awaitAdmission(ctx context.Context, fail context.CancelCau
 		if !identity.Matches(msg, identity.AdmittedID, a) {
 			continue
 		}
+		c.admitted = true
 		select {
 		case <-ctx.Done():
 			return ctx.Err()
@@ -269,6 +282,71 @@ func (c *pendingConn) nextIdentity(ctx context.Context) (*packet.ScriptMessage, 
 		}
 	}
 	return nil, ctx.Err()
+}
+
+const (
+	readyStarted uint32 = iota + 1
+	readyDelivered
+)
+
+// Snapshot observed progress when reporting the failure. A matching addon
+// acknowledgement may arrive before the concurrent broker reply.
+func (c *pendingConn) stage(spawned, clientReady bool) string {
+	switch {
+	case !spawned:
+		return "dialed"
+	case !c.verified:
+		return "backend_spawned"
+	case c.admitted:
+		return "admitted"
+	}
+	if c.readyStep != nil {
+		switch c.readyStep.Load() {
+		case readyDelivered:
+			return "ready_delivered"
+		case readyStarted:
+			return "ready_started"
+		}
+	}
+	if clientReady {
+		return "client_ready"
+	}
+	return "identity_verified"
+}
+
+// Name the first cancellation signal. A backend close can also be observed
+// by the reader. Never use the sibling's later close to infer the origin.
+func admissionOrigin(cause error, upstream session.Conn, spawnErr, admissionErr error) string {
+	switch {
+	case errors.Is(cause, joinCause(joinManagedClientClosed)):
+		return "client_close"
+	case errors.Is(cause, joinCause(joinClientSpawnFailed)):
+		return "client_spawn"
+	case errors.Is(cause, joinCause(joinManagedReadyFailed)):
+		return "broker_ready"
+	case errors.Is(cause, errBacklogFull):
+		return "proxy_backlog"
+	case errors.Is(cause, context.DeadlineExceeded):
+		return "deadline"
+	case errors.Is(cause, context.Canceled):
+		return "cancelled"
+	}
+	var kick minecraft.DisconnectError
+	if errors.Is(cause, errUpstreamClosed) {
+		if live, ok := upstream.(connectionContext); ok && errors.As(context.Cause(live.Context()), &kick) {
+			return "backend_disconnect"
+		}
+		return "backend_close"
+	}
+	switch {
+	case errors.As(cause, &kick):
+		return "backend_disconnect"
+	case spawnErr != nil && errors.Is(cause, spawnErr):
+		return "backend_spawn"
+	case admissionErr != nil && errors.Is(cause, admissionErr):
+		return "backend_read"
+	}
+	return "unknown"
 }
 
 type connectionContext interface{ Context() context.Context }
