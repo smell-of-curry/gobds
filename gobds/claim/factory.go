@@ -87,7 +87,12 @@ func (f *Factory) Fetch() error {
 	defer f.refreshMu.Unlock()
 	f.metrics.RefreshAttempt()
 
-	result, err := f.service.FetchClaims()
+	current, status := f.Snapshot(time.Now())
+	var tag string
+	if status == QueryReady {
+		tag = current.etag
+	}
+	result, err := f.service.fetchClaims(tag)
 	if err != nil {
 		f.failureStatus.Store(uint32(QueryRefreshFailed))
 		f.metrics.RefreshFailure()
@@ -95,11 +100,11 @@ func (f *Factory) Fetch() error {
 	}
 	now := time.Now()
 	if result.NotModified {
-		current := f.snapshot.Load()
-		if current == nil {
+		if current == nil || !current.Supported() || current.etag == "" || current.etag != result.ETag ||
+			current.Age(now) > f.maxSnapshotAge || f.snapshot.Load() != current {
 			f.failureStatus.Store(uint32(QueryRefreshFailed))
 			f.metrics.RefreshFailure()
-			return fmt.Errorf("claims service returned 304 without a snapshot")
+			return fmt.Errorf("claims service returned 304 without a valid snapshot")
 		}
 		revalidated := *current
 		revalidated.Generation = f.generation.Add(1)
@@ -115,6 +120,7 @@ func (f *Factory) Fetch() error {
 		f.metrics.RefreshFailure()
 		return fmt.Errorf("build claim snapshot: %w", err)
 	}
+	next.etag = result.ETag
 	f.snapshot.Store(next)
 	f.failureStatus.Store(uint32(QueryReady))
 	f.metrics.RefreshSuccess()

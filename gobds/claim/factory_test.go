@@ -78,3 +78,47 @@ func TestFactoryMissingAndUnsupportedSnapshotsFailOpen(t *testing.T) {
 		t.Fatalf("unsupported snapshot status = %v", status)
 	}
 }
+
+func TestOutageDoesNotMoveDeadlineAndRecoveryRequiresFullData(t *testing.T) {
+	var attempts int
+	f := scriptedFactory(t, func(w http.ResponseWriter, r *http.Request) {
+		attempts++
+		switch attempts {
+		case 1:
+			w.Header().Set("ETag", tagA)
+			_, _ = w.Write([]byte(singleRow))
+		case 2, 3, 4, 5:
+			w.WriteHeader(http.StatusServiceUnavailable)
+		default:
+			if r.Header.Get("If-None-Match") != "" {
+				t.Error("expired snapshot revalidated instead of reloaded")
+			}
+			w.Header().Set("ETag", tagB)
+			_, _ = w.Write([]byte("[]"))
+		}
+	})
+	if err := f.Fetch(); err != nil {
+		t.Fatal(err)
+	}
+	accepted := f.snapshot.Load()
+	if err := f.Fetch(); err == nil || accepted != f.snapshot.Load() {
+		t.Fatal("failed polls must retain the same deadline")
+	}
+	end := accepted.FetchedAt.Add(DefaultMaxSnapshotAge)
+	for at, want := range map[time.Time]QueryStatus{
+		end.Add(-1): QueryReady, end: QueryReady, end.Add(1): QueryRefreshFailed,
+	} {
+		if got, status := f.Snapshot(at); got != accepted || status != want {
+			t.Fatalf("status = %v, want %v", status, want)
+		}
+	}
+	expired := *accepted
+	expired.FetchedAt = time.Now().Add(-DefaultMaxSnapshotAge - time.Second)
+	f.snapshot.Store(&expired)
+	if err := f.Fetch(); err != nil {
+		t.Fatal(err)
+	}
+	if got, status := f.Snapshot(time.Now()); status != QueryReady || got.ClaimCount != 0 || got.etag != tagB {
+		t.Fatal("recovery did not replace the expired version")
+	}
+}

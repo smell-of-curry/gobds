@@ -27,6 +27,8 @@ type Snapshot struct {
 	ClaimCount    int
 	CellCount     int
 
+	// Installed only on the fully validated snapshot to which it belongs.
+	etag   string
 	claims []PlayerClaim
 	cells  map[string]map[cellKey][]*PlayerClaim
 }
