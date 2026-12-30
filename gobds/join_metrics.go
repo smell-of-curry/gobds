@@ -66,6 +66,24 @@ var joinOutcomeNames = [joinOutcomeCount]string{
 	"managed_client_closed", "managed_timeout", "managed_backlog_full",
 }
 
+// hubTicketResult counts what the Hub check before the packs changed. Refusals
+// here never reach accepted or outcomes. hub_auth_denied stays the count of
+// refusals after the packs.
+type hubTicketResult uint8
+
+const (
+	hubTicketRefusedMissing hubTicketResult = iota
+	hubTicketRefusedExpired
+	hubTicketUndecided
+	hubTicketExpiredDuringPacks
+	hubTicketResultCount
+)
+
+var hubTicketResultNames = [hubTicketResultCount]string{
+	"refused_before_packs_missing", "refused_before_packs_expired",
+	"undecided_before_packs", "expired_during_packs",
+}
+
 type joinPhase uint8
 
 const (
@@ -112,6 +130,7 @@ type joinWindowCounters struct {
 	accepted                uint64
 	sessionsEnded           uint64
 	outcomes                [joinOutcomeCount]uint64
+	hubTickets              [hubTicketResultCount]uint64
 	latencies               [joinPhaseCount]joinHistogram
 }
 
@@ -147,6 +166,12 @@ func (m *joinMetrics) recordPendingSounds(n uint64) {
 func (m *joinMetrics) packNegotiationStarted(transport joinTransport) {
 	m.mu.Lock()
 	m.windows[transport].packNegotiationsStarted++
+	m.mu.Unlock()
+}
+
+func (m *joinMetrics) hubTicket(transport joinTransport, result hubTicketResult) {
+	m.mu.Lock()
+	m.windows[transport].hubTickets[result]++
 	m.mu.Unlock()
 }
 
@@ -186,6 +211,7 @@ type joinTransportReport struct {
 	InFlight                uint64                   `json:"in_flight"`
 	SessionsEnded           uint64                   `json:"sessions_ended"`
 	Outcomes                map[string]uint64        `json:"outcomes"`
+	HubTickets              map[string]uint64        `json:"hub_tickets,omitempty"`
 	LatencyMS               map[string]joinHistogram `json:"latency_ms"`
 }
 
@@ -233,11 +259,17 @@ func (m *joinMetrics) snapshot(world string, now time.Time) joinMetricsReport {
 			InFlight:                inFlight[i],
 			SessionsEnded:           window.sessionsEnded,
 			Outcomes:                make(map[string]uint64),
+			HubTickets:              make(map[string]uint64),
 			LatencyMS:               make(map[string]joinHistogram),
 		}
 		for outcome, count := range window.outcomes {
 			if count != 0 {
 				transport.Outcomes[joinOutcomeNames[outcome]] = count
+			}
+		}
+		for result, count := range window.hubTickets {
+			if count != 0 {
+				transport.HubTickets[hubTicketResultNames[result]] = count
 			}
 		}
 		for phase, histogram := range window.latencies {

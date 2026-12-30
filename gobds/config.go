@@ -82,6 +82,7 @@ func (c UserConfig) Config(log *slog.Logger) (Config, error) {
 		return conf, fmt.Errorf("error loading commands: %w", err)
 	}
 
+	gate := newHubGate(conf.AuthenticationService)
 	var packReuse serverPackReuse
 	for _, server := range c.Network.Servers {
 		if err := server.validate(); err != nil {
@@ -105,6 +106,7 @@ func (c UserConfig) Config(log *slog.Logger) (Config, error) {
 				log.With(slog.String("srv", server.Name)),
 			),
 			TrafficMetrics: &session.TrafficMetrics{},
+			hubGate:        gate,
 
 			DialerFunc: c.dialerFunc(server.RemoteAddress, server.Transport, log),
 

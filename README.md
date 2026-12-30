@@ -79,8 +79,22 @@ no player identifiers, addresses, or packet payloads.
 Each transport reports `pack_negotiations_started` just before the proxy offers
 its resource packs, and `accepted` after the client completes the pack handshake.
 These are interval counts. A client can start negotiation in one interval and
-finish it in another. Failures before the first pack offer, transfer requests
-sent by the hub, and the client's terrain rendering are outside this measurement.
+finish it in another. Apart from the hub ticket counts below, failures before
+the first pack offer are outside this measurement. So are transfer requests sent
+by the hub and the client's terrain rendering.
+
+With the hub authentication service enabled, `hub_tickets` counts what the check
+before the packs did. It omits zero counts.
+
+| | |
+| --- | --- |
+| `refused_before_packs_missing` | The hub had no ticket. Refused without a download. Not part of `accepted` or `outcomes`. |
+| `refused_before_packs_expired` | The same, for a ticket that had run out. The hub reports this once per ticket, then calls it missing. |
+| `undecided_before_packs` | The hub was slow, unreachable or gave another answer. The player continued to the check after the packs. |
+| `expired_during_packs` | The ticket was good at login and gone after the packs. The player was let through. |
+
+`outcomes.hub_auth_denied` counts refusals after the packs. Add the two
+`refused_before_packs` counts for every player refused for lack of a ticket.
 
 Use `outcomes.joined` to measure completed session starts and the other outcome
 counts to identify the failing phase. `in_flight` shows post-accept joins still
@@ -143,9 +157,13 @@ observe and count.
    on the game port's TCP, ICE on `UDPPort`. Clients that fail ICE do not fall
    back inside this proxy. RakNet is a second listener, not a retry of the
    same join.
-2. Optional gates run before BDS is dialed: a VPN check, a hub authentication
-   service ("join through the hub"), the whitelist, reserved slots for
-   whitelisted names, and a duplicate-XUID reject.
+2. Optional gates run before BDS is dialed: a duplicate-XUID reject, a VPN
+   check, a hub authentication service ("join through the hub"), the whitelist,
+   and reserved slots for whitelisted names. The hub is also asked once during
+   login, for up to 2.5 seconds, so a player without a ticket is refused before
+   downloading packs. Without a clear answer the player continues, and the gate
+   after the packs decides. A ticket that was good at login may run out during
+   the download: that one connection is still let in for up to 15 minutes.
 3. gobds dials BDS with that client's identity. Upstream transport defaults to
    RakNet. `Transport = "nethernet"` dials BDS over NetherNet instead, and
    `RemoteAddress` is then the BDS signaling address.
