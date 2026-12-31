@@ -524,7 +524,15 @@ func (conn *Conn) handlePacket(b []byte) error {
 	if err != nil {
 		return fmt.Errorf("handle packet: %w", err)
 	}
-	if !handled && !conn.packets.TrySend(b) {
+	if handled {
+		return nil
+	}
+	if !conn.handler.limitsEnabled() {
+		// A dialed connection has its own goroutine, which may wait.
+		conn.packets.Send(b)
+		return nil
+	}
+	if !conn.packets.TrySend(b) {
 		// One goroutine reads for every connection of a listener, so it must not
 		// wait for this connection's reader.
 		return errPacketQueueFull
