@@ -36,7 +36,10 @@ func TestRakNetFullQueueDropsOnlyItsConnection(t *testing.T) {
 	if err != nil {
 		t.Fatalf("the listener stopped answering: %v", err)
 	}
-	_ = other.Close()
+	defer func() { _ = other.Close() }()
+	if _, err := listener.Accept(); err != nil {
+		t.Fatal(err)
+	}
 }
 
 // A connection the proxy dialed must deliver everything, however late it is read.
