@@ -101,6 +101,7 @@ type Server struct {
 	// pointer so late-registering sessions with duplicate XUIDs (e.g. a
 	// reconnect racing with an old connection) don't clobber one another.
 	sessions sync.Map
+	hubGate  *hubGate
 	joins    joinMetrics
 	xuidMu   sync.Mutex
 	xuids    map[string]struct{}
@@ -127,6 +128,15 @@ func (s *Server) ReserveXUID(xuid string) bool {
 	}
 	s.xuids[xuid] = struct{}{}
 	return true
+}
+
+// xuidReserved reports whether a connection currently holds the XUID. It is
+// always false when duplicate checks are off.
+func (s *Server) xuidReserved(xuid string) bool {
+	s.xuidMu.Lock()
+	defer s.xuidMu.Unlock()
+	_, exists := s.xuids[xuid]
+	return exists
 }
 
 // ReleaseXUID releases an admission reservation.

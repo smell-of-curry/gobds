@@ -193,7 +193,9 @@ func (gb *GoBDS) serveListener(srv *Server, l Listener, wg *sync.WaitGroup, ctx 
 	}
 }
 
-var errInvalidJoinPath = errors.New("you must join through the server hub to play")
+// errInvalidJoinPath is shown to the player, before or after the packs.
+var errInvalidJoinPath = errors.New(text.Colourf("<red>You need to join through the PokéBedrock server hub. " +
+	"Open the hub from your server list, then choose your world there.</red>"))
 
 // admit applies the proxy's access checks after the Minecraft login handshake.
 func (gb *GoBDS) admit(conn session.Conn, srv *Server, ctx context.Context) (joinOutcome, error) {
@@ -205,8 +207,12 @@ func (gb *GoBDS) admit(conn session.Conn, srv *Server, ctx context.Context) (joi
 	identityData := conn.IdentityData()
 	if gb.conf.AuthenticationService != nil {
 		response, err := gb.conf.AuthenticationService.AuthenticationOf(identityData.XUID, ctx)
+		if srv.hubGate.settle(srv, conn, err) {
+			// The Hub said yes to this same connection before the packs.
+			response, err = &authentication.ResponseModel{Allowed: true}, nil
+		}
 		if errors.Is(err, authentication.ErrRecordNotFound) {
-			return joinHubAuthDenied, errors.New(text.Colourf("<red>%s.</red>", errInvalidJoinPath.Error()))
+			return joinHubAuthDenied, errInvalidJoinPath
 		}
 		if err != nil {
 			return joinHubAuthFailed, errors.New("could not verify your Hub transfer. Please rejoin through the server hub")

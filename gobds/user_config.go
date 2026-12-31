@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -413,6 +414,11 @@ func (c UserConfig) listenConfig(srv *Server, offers []packOffer, transport join
 		TexturePacksRequired: c.Resources.PacksRequired,
 		// Zero selects gophertunnel's 200 ms wait after every pack chunk.
 		ResourcePackDelivery: minecraft.ResourcePackDeliveryConfig{ChunkSendDelay: -1},
+		// Called once the identity is verified and before any pack is offered,
+		// on the connection's own goroutine (gophertunnel minecraft/conn.go:871).
+		Allow: func(addr net.Addr, identity login.IdentityData, _ login.ClientData) (string, bool) {
+			return srv.hubGate.allow(srv, transport, addr, identity.XUID)
+		},
 		// Called before ResourcePacksInfo (gophertunnel minecraft/conn.go:889).
 		// The returned slice replaces the listener's packs for this client.
 		FetchResourcePacks: func(_ login.IdentityData, client login.ClientData, _ []*resource.Pack) []*resource.Pack {
