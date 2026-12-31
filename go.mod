@@ -67,3 +67,5 @@ require (
 
 // Stage df-mc/dragonfly#1497 until protocol 2259 is available on the upstream module.
 replace github.com/df-mc/dragonfly => github.com/HashimTheArab/dragonfly v0.0.0-20261208212134-f4b37a869755
+
+replace github.com/sandertv/go-raknet => ./third_party/go-raknet
